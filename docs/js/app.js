@@ -1,3 +1,27 @@
+if (typeof window.getSession !== 'function') {
+  window.getSession = function () {
+    const raw = localStorage.getItem('sesion_guadanas');
+    return raw ? JSON.parse(raw) : null;
+  };
+}
+
+if (typeof window.limpiarBaseLocalPorCambioCuenta !== 'function') {
+  window.limpiarBaseLocalPorCambioCuenta = async function () {
+    if (typeof db !== 'undefined') {
+      await Promise.all([
+        db.usuarios.clear(),
+        db.repuestos.clear(),
+        db.repuestos_eliminados.clear(),
+        db.ventas.clear(),
+        db.detalle_ventas.clear(),
+        db.gastos.clear(),
+        db.auditoria_logs.clear()
+      ]);
+    }
+    localStorage.removeItem('ultima_sync');
+  };
+}
+
 let carrito = [];
 let filtroInventarioActual = 'todos';
 let tablaVentasActual = 'ventas';
@@ -260,7 +284,6 @@ async function eliminarMiCuenta() {
   if (!confirmar2) return;
 
   try {
-    // Despertar servidor si Render estaba en reposo
     await fetch(`${API_URL}/health`).catch(() => {});
 
     const res = await fetch(`${API_URL}/auth/eliminar-cuenta`, {
