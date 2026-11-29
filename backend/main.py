@@ -1,6 +1,6 @@
 from fastapi import FastAPI, Depends, HTTPException, Header
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 from typing import List, Optional, Any
 from datetime import datetime, timezone, timedelta
 from sqlalchemy import (
@@ -58,7 +58,7 @@ class Usuario(Base):
     nombre = Column(String, nullable=False)
     email = Column(String, unique=True, index=True, nullable=False)
     password_hash = Column(String, nullable=False)
-    rol = Column(String, default="VENDEDOR")  # ADMIN o VENDEDOR
+    rol = Column(String, default="VENDEDOR")
     activo = Column(Boolean, default=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
@@ -153,6 +153,8 @@ def migrar_esquema_multi_tenant():
                 conn.execute(text("ALTER TABLE usuarios ADD COLUMN invitacion_rol VARCHAR"))
             if "invitacion_remitente" not in cols_u:
                 conn.execute(text("ALTER TABLE usuarios ADD COLUMN invitacion_remitente VARCHAR"))
+            if "created_at" not in cols_u:
+                conn.execute(text("ALTER TABLE usuarios ADD COLUMN created_at TIMESTAMP WITH TIME ZONE"))
 
         if "repuestos" in tablas:
             cols_r = {c["name"] for c in inspector.get_columns("repuestos")}
@@ -188,6 +190,8 @@ def migrar_esquema_multi_tenant():
             if not u.negocio_propio_id:
                 u.negocio_propio_id = u.negocio_id
                 u.rol_propio = u.rol or "ADMIN"
+            if not u.created_at:
+                u.created_at = datetime.now(timezone.utc)
         db.commit()
     finally:
         db.close()
@@ -195,7 +199,7 @@ def migrar_esquema_multi_tenant():
 
 migrar_esquema_multi_tenant()
 
-app = FastAPI(title="Taller de Guadañas API", version="4.1.0")
+app = FastAPI(title="Taller de Guadañas API", version="4.2.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -392,6 +396,7 @@ def registrar_cuenta_administrador(req: RegistroPublicoRequest, db: Session = De
         password_hash=pwd_context.hash(req.password),
         rol="ADMIN",
         activo=True,
+        created_at=datetime.now(timezone.utc),
     )
     db.add(nuevo_usuario)
     db.commit()
@@ -526,6 +531,7 @@ def invitar_o_crear_usuario(
         password_hash=pwd_context.hash(req.password),
         rol="ADMIN",
         activo=True,
+        created_at=datetime.now(timezone.utc),
     )
     db.add(nuevo)
     db.commit()
