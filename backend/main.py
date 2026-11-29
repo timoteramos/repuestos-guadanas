@@ -16,6 +16,7 @@ from sqlalchemy import (
     text,
     inspect,
 )
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import sessionmaker, declarative_base, Session
 import os
 import re
@@ -38,21 +39,22 @@ Base = declarative_base()
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 
-# --- MODELOS DE BASE DE DATOS ---
-class Negocio(Base):
-    __tablename__ = "negocios"
-    id = Column(String, primary_key=True, index=True)
-    nombre = Column(String, nullable=False)
-    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+def a_uuid(valor) -> Optional[uuid.UUID]:
+    if valor is None:
+        return None
+    if isinstance(valor, uuid.UUID):
+        return valor
+    return uuid.UUID(str(valor))
 
 
+# --- MODELOS DE BASE DE DATOS (COMPATIBLES CON UUID EN POSTGRESQL) ---
 class Usuario(Base):
     __tablename__ = "usuarios"
-    id = Column(String, primary_key=True, index=True)
-    negocio_id = Column(String, nullable=False, index=True)
-    negocio_propio_id = Column(String, nullable=True)
+    id = Column(PG_UUID(as_uuid=True), primary_key=True, index=True, default=uuid.uuid4)
+    negocio_id = Column(PG_UUID(as_uuid=True), nullable=True, index=True)
+    propio_negocio_id = Column(PG_UUID(as_uuid=True), nullable=True)
     rol_propio = Column(String, default="ADMIN")
-    invitacion_negocio_id = Column(String, nullable=True)
+    invitacion_negocio_id = Column(PG_UUID(as_uuid=True), nullable=True)
     invitacion_rol = Column(String, nullable=True)
     invitacion_remitente = Column(String, nullable=True)
     nombre = Column(String, nullable=False)
@@ -61,12 +63,13 @@ class Usuario(Base):
     rol = Column(String, default="VENDEDOR")
     activo = Column(Boolean, default=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
 class Repuesto(Base):
     __tablename__ = "repuestos"
-    id = Column(String, primary_key=True, index=True)
-    negocio_id = Column(String, nullable=False, index=True)
+    id = Column(PG_UUID(as_uuid=True), primary_key=True, index=True, default=uuid.uuid4)
+    negocio_id = Column(PG_UUID(as_uuid=True), nullable=True, index=True)
     codigo = Column(String, index=True, nullable=False)
     nombre = Column(String, nullable=False)
     marca_compatible = Column(String, default="")
@@ -78,15 +81,15 @@ class Repuesto(Base):
     stock_minimo = Column(Integer, default=3)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
-    updated_by = Column(String, nullable=True)
+    updated_by = Column(PG_UUID(as_uuid=True), nullable=True)
     deleted_at = Column(DateTime(timezone=True), nullable=True)
 
 
 class Venta(Base):
     __tablename__ = "ventas"
-    id = Column(String, primary_key=True, index=True)
-    negocio_id = Column(String, nullable=False, index=True)
-    usuario_id = Column(String, ForeignKey("usuarios.id"), nullable=False)
+    id = Column(PG_UUID(as_uuid=True), primary_key=True, index=True, default=uuid.uuid4)
+    negocio_id = Column(PG_UUID(as_uuid=True), nullable=True, index=True)
+    usuario_id = Column(PG_UUID(as_uuid=True), ForeignKey("usuarios.id"), nullable=False)
     cliente_nombre = Column(String, default="Mostrador")
     metodo_pago = Column(String, default="Efectivo")
     total = Column(Float, nullable=False)
@@ -97,9 +100,9 @@ class Venta(Base):
 
 class DetalleVenta(Base):
     __tablename__ = "detalle_ventas"
-    id = Column(String, primary_key=True, index=True)
-    venta_id = Column(String, ForeignKey("ventas.id"), nullable=False)
-    repuesto_id = Column(String, ForeignKey("repuestos.id"), nullable=False)
+    id = Column(PG_UUID(as_uuid=True), primary_key=True, index=True, default=uuid.uuid4)
+    venta_id = Column(PG_UUID(as_uuid=True), ForeignKey("ventas.id"), nullable=False)
+    repuesto_id = Column(PG_UUID(as_uuid=True), ForeignKey("repuestos.id"), nullable=False)
     cantidad = Column(Integer, nullable=False)
     precio_unitario = Column(Float, nullable=False)
     subtotal = Column(Float, nullable=False)
@@ -107,9 +110,9 @@ class DetalleVenta(Base):
 
 class Gasto(Base):
     __tablename__ = "gastos"
-    id = Column(String, primary_key=True, index=True)
-    negocio_id = Column(String, nullable=False, index=True)
-    usuario_id = Column(String, ForeignKey("usuarios.id"), nullable=False)
+    id = Column(PG_UUID(as_uuid=True), primary_key=True, index=True, default=uuid.uuid4)
+    negocio_id = Column(PG_UUID(as_uuid=True), nullable=True, index=True)
+    usuario_id = Column(PG_UUID(as_uuid=True), ForeignKey("usuarios.id"), nullable=False)
     categoria = Column(String, nullable=False)
     descripcion = Column(String, nullable=False)
     monto = Column(Float, nullable=False)
@@ -120,11 +123,11 @@ class Gasto(Base):
 
 class AuditoriaLog(Base):
     __tablename__ = "auditoria_logs"
-    id = Column(String, primary_key=True, index=True)
-    negocio_id = Column(String, nullable=False, index=True)
-    usuario_id = Column(String, ForeignKey("usuarios.id"), nullable=False)
+    id = Column(PG_UUID(as_uuid=True), primary_key=True, index=True, default=uuid.uuid4)
+    negocio_id = Column(PG_UUID(as_uuid=True), nullable=True, index=True)
+    usuario_id = Column(PG_UUID(as_uuid=True), ForeignKey("usuarios.id"), nullable=False)
     tabla_afectada = Column(String, nullable=False)
-    registro_id = Column(String, nullable=False)
+    registro_id = Column(PG_UUID(as_uuid=True), nullable=False)
     accion = Column(String, nullable=False)
     detalle_anterior = Column(JSON, nullable=True)
     detalle_nuevo = Column(JSON, nullable=True)
@@ -142,56 +145,63 @@ def migrar_esquema_multi_tenant():
         if "usuarios" in tablas:
             cols_u = {c["name"] for c in inspector.get_columns("usuarios")}
             if "negocio_id" not in cols_u:
-                conn.execute(text("ALTER TABLE usuarios ADD COLUMN negocio_id VARCHAR DEFAULT 'negocio-default'"))
-            if "negocio_propio_id" not in cols_u:
-                conn.execute(text("ALTER TABLE usuarios ADD COLUMN negocio_propio_id VARCHAR"))
+                conn.execute(text("ALTER TABLE usuarios ADD COLUMN negocio_id UUID"))
+            if "propio_negocio_id" not in cols_u:
+                conn.execute(text("ALTER TABLE usuarios ADD COLUMN propio_negocio_id UUID"))
             if "rol_propio" not in cols_u:
                 conn.execute(text("ALTER TABLE usuarios ADD COLUMN rol_propio VARCHAR DEFAULT 'ADMIN'"))
             if "invitacion_negocio_id" not in cols_u:
-                conn.execute(text("ALTER TABLE usuarios ADD COLUMN invitacion_negocio_id VARCHAR"))
+                conn.execute(text("ALTER TABLE usuarios ADD COLUMN invitacion_negocio_id UUID"))
             if "invitacion_rol" not in cols_u:
                 conn.execute(text("ALTER TABLE usuarios ADD COLUMN invitacion_rol VARCHAR"))
             if "invitacion_remitente" not in cols_u:
                 conn.execute(text("ALTER TABLE usuarios ADD COLUMN invitacion_remitente VARCHAR"))
             if "created_at" not in cols_u:
                 conn.execute(text("ALTER TABLE usuarios ADD COLUMN created_at TIMESTAMP WITH TIME ZONE"))
+            if "updated_at" not in cols_u:
+                conn.execute(text("ALTER TABLE usuarios ADD COLUMN updated_at TIMESTAMP WITH TIME ZONE"))
+
+            # Si existia la columna anterior negocio_propio_id en VARCHAR, copiar sus valores UUID validos
+            if "negocio_propio_id" in cols_u:
+                conn.execute(text("""
+                    UPDATE usuarios
+                    SET propio_negocio_id = CAST(negocio_propio_id AS UUID)
+                    WHERE propio_negocio_id IS NULL
+                      AND negocio_propio_id IS NOT NULL
+                      AND negocio_propio_id ~ '^[0-9a-fA-F-]{36}$'
+                """))
+
+            conn.execute(text("UPDATE usuarios SET propio_negocio_id = negocio_id WHERE propio_negocio_id IS NULL AND negocio_id IS NOT NULL"))
+            conn.execute(text("UPDATE usuarios SET rol_propio = COALESCE(rol, 'ADMIN') WHERE rol_propio IS NULL"))
+            conn.execute(text("UPDATE usuarios SET created_at = COALESCE(updated_at, NOW()) WHERE created_at IS NULL"))
 
         if "repuestos" in tablas:
             cols_r = {c["name"] for c in inspector.get_columns("repuestos")}
             if "negocio_id" not in cols_r:
-                conn.execute(text("ALTER TABLE repuestos ADD COLUMN negocio_id VARCHAR DEFAULT 'negocio-default'"))
+                conn.execute(text("ALTER TABLE repuestos ADD COLUMN negocio_id UUID"))
             if "foto" not in cols_r:
-                conn.execute(text("ALTER TABLE repuestos ADD COLUMN foto VARCHAR"))
+                conn.execute(text("ALTER TABLE repuestos ADD COLUMN foto TEXT"))
             if "created_at" not in cols_r:
                 conn.execute(text("ALTER TABLE repuestos ADD COLUMN created_at TIMESTAMP WITH TIME ZONE"))
+            conn.execute(text("ALTER TABLE repuestos DROP CONSTRAINT IF EXISTS repuestos_codigo_key"))
 
-        if "ventas" in tablas:
-            cols_v = {c["name"] for c in inspector.get_columns("ventas")}
-            if "negocio_id" not in cols_v:
-                conn.execute(text("ALTER TABLE ventas ADD COLUMN negocio_id VARCHAR DEFAULT 'negocio-default'"))
-
-        if "gastos" in tablas:
-            cols_g = {c["name"] for c in inspector.get_columns("gastos")}
-            if "negocio_id" not in cols_g:
-                conn.execute(text("ALTER TABLE gastos ADD COLUMN negocio_id VARCHAR DEFAULT 'negocio-default'"))
-
-        if "auditoria_logs" in tablas:
-            cols_a = {c["name"] for c in inspector.get_columns("auditoria_logs")}
-            if "negocio_id" not in cols_a:
-                conn.execute(text("ALTER TABLE auditoria_logs ADD COLUMN negocio_id VARCHAR DEFAULT 'negocio-default'"))
+        for tabla in ["ventas", "gastos", "auditoria_logs"]:
+            if tabla in tablas:
+                cols_t = {c["name"] for c in inspector.get_columns(tabla)}
+                if "negocio_id" not in cols_t:
+                    conn.execute(text(f"ALTER TABLE {tabla} ADD COLUMN negocio_id UUID"))
 
     db = SessionLocal()
     try:
         for u in db.query(Usuario).all():
-            if not u.negocio_id or u.negocio_id == "negocio-default":
-                nuevo_neg = str(uuid.uuid4())
-                db.add(Negocio(id=nuevo_neg, nombre=f"Taller de {u.nombre}"))
-                u.negocio_id = nuevo_neg
-            if not u.negocio_propio_id:
-                u.negocio_propio_id = u.negocio_id
+            if not u.negocio_id:
+                u.negocio_id = uuid.uuid4()
+            if not u.propio_negocio_id:
+                u.propio_negocio_id = u.negocio_id
+            if not u.rol_propio:
                 u.rol_propio = u.rol or "ADMIN"
             if not u.created_at:
-                u.created_at = datetime.now(timezone.utc)
+                u.created_at = u.updated_at or datetime.now(timezone.utc)
         db.commit()
     finally:
         db.close()
@@ -199,7 +209,7 @@ def migrar_esquema_multi_tenant():
 
 migrar_esquema_multi_tenant()
 
-app = FastAPI(title="Taller de Guadañas API", version="4.2.0")
+app = FastAPI(title="Taller de Guadañas API", version="4.3.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -228,8 +238,8 @@ def validar_password_segura(password: str):
 
 def crear_token(usuario: Usuario) -> str:
     payload = {
-        "sub": usuario.id,
-        "negocio_id": usuario.negocio_id,
+        "sub": str(usuario.id),
+        "negocio_id": str(usuario.negocio_id) if usuario.negocio_id else None,
         "email": usuario.email,
         "rol": usuario.rol,
         "nombre": usuario.nombre,
@@ -242,18 +252,18 @@ def serializar_sesion_usuario(usuario: Usuario) -> dict:
     invitacion = None
     if usuario.invitacion_negocio_id:
         invitacion = {
-            "negocio_id": usuario.invitacion_negocio_id,
+            "negocio_id": str(usuario.invitacion_negocio_id),
             "rol": usuario.invitacion_rol or "VENDEDOR",
             "remitente": usuario.invitacion_remitente or "Administrador"
         }
 
     en_equipo_invitado = bool(
-        usuario.negocio_propio_id and usuario.negocio_id != usuario.negocio_propio_id
+        usuario.propio_negocio_id and usuario.negocio_id and str(usuario.negocio_id) != str(usuario.propio_negocio_id)
     )
 
     return {
-        "id": usuario.id,
-        "negocio_id": usuario.negocio_id,
+        "id": str(usuario.id),
+        "negocio_id": str(usuario.negocio_id) if usuario.negocio_id else None,
         "nombre": usuario.nombre,
         "email": usuario.email,
         "rol": usuario.rol,
@@ -268,12 +278,12 @@ def get_current_user(authorization: Optional[str] = Header(None), db: Session = 
     token = authorization.split(" ")[1]
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        user_id = payload.get("sub")
+        user_id = a_uuid(payload.get("sub"))
         user = db.query(Usuario).filter(Usuario.id == user_id, Usuario.activo == True).first()
         if not user:
             raise HTTPException(status_code=401, detail="Usuario no válido o cuenta eliminada")
         return user
-    except jwt.PyJWTError:
+    except (jwt.PyJWTError, ValueError):
         raise HTTPException(status_code=401, detail="Token expirado o inválido")
 
 
@@ -381,22 +391,22 @@ def registrar_cuenta_administrador(req: RegistroPublicoRequest, db: Session = De
     if db.query(Usuario).filter(Usuario.email == email_limpio).first():
         raise HTTPException(status_code=400, detail="Este correo electrónico ya está registrado. Inicia sesión o usa otro correo.")
 
-    negocio_id = str(uuid.uuid4())
+    negocio_id = uuid.uuid4()
     nombre_limpio = req.nombre.strip() or "Administrador"
-    nuevo_negocio = Negocio(id=negocio_id, nombre=f"Taller de {nombre_limpio}")
-    db.add(nuevo_negocio)
+    ahora = datetime.now(timezone.utc)
 
     nuevo_usuario = Usuario(
-        id=str(uuid.uuid4()),
+        id=uuid.uuid4(),
         negocio_id=negocio_id,
-        negocio_propio_id=negocio_id,
+        propio_negocio_id=negocio_id,
         rol_propio="ADMIN",
         nombre=nombre_limpio,
         email=email_limpio,
         password_hash=pwd_context.hash(req.password),
         rol="ADMIN",
         activo=True,
-        created_at=datetime.now(timezone.utc),
+        created_at=ahora,
+        updated_at=ahora,
     )
     db.add(nuevo_usuario)
     db.commit()
@@ -431,37 +441,36 @@ def eliminar_mi_cuenta(current_user: Usuario = Depends(get_current_user), db: Se
         raise HTTPException(status_code=404, detail="Cuenta no encontrada.")
 
     negocio_id_actual = usuario_db.negocio_id
-    negocio_propio_id = usuario_db.negocio_propio_id
+    negocio_propio_id = usuario_db.propio_negocio_id
 
     otros_admins = db.query(Usuario).filter(
         Usuario.negocio_id == negocio_id_actual,
         Usuario.id != usuario_db.id,
         Usuario.rol == "ADMIN",
         Usuario.activo == True
-    ).count()
+    ).all()
 
     otros_usuarios_negocio = db.query(Usuario).filter(
         Usuario.negocio_id == negocio_id_actual,
         Usuario.id != usuario_db.id,
         Usuario.activo == True
-    ).count()
+    ).all()
 
-    if otros_admins > 0 or otros_usuarios_negocio > 0:
-        db.query(AuditoriaLog).filter(AuditoriaLog.usuario_id == usuario_db.id).delete()
-        db.query(Gasto).filter(Gasto.usuario_id == usuario_db.id).delete()
-
-        ventas_usuario = db.query(Venta.id).filter(Venta.usuario_id == usuario_db.id).all()
-        ids_ventas_u = [v[0] for v in ventas_usuario]
-        if ids_ventas_u:
-            db.query(DetalleVenta).filter(DetalleVenta.venta_id.in_(ids_ventas_u)).delete(synchronize_session=False)
-            db.query(Venta).filter(Venta.id.in_(ids_ventas_u)).delete(synchronize_session=False)
+    # Si hay otros administradores o miembros en el negocio, reasignar registros y conservar toda la información del taller
+    if len(otros_admins) > 0 or len(otros_usuarios_negocio) > 0:
+        receptor = otros_admins[0] if len(otros_admins) > 0 else otros_usuarios_negocio[0]
+        db.query(Venta).filter(Venta.usuario_id == usuario_db.id).update({"usuario_id": receptor.id}, synchronize_session=False)
+        db.query(Gasto).filter(Gasto.usuario_id == usuario_db.id).update({"usuario_id": receptor.id}, synchronize_session=False)
+        db.query(AuditoriaLog).filter(AuditoriaLog.usuario_id == usuario_db.id).update({"usuario_id": receptor.id}, synchronize_session=False)
+        db.query(Repuesto).filter(Repuesto.updated_by == usuario_db.id).update({"updated_by": None}, synchronize_session=False)
 
         db.delete(usuario_db)
         db.commit()
         return {
-            "mensaje": "Tu cuenta fue eliminada. Los demás administradores y datos del equipo se conservan intactos."
+            "mensaje": "Tu cuenta fue eliminada. Los demás administradores y toda la información del taller se conservan intactos."
         }
 
+    # Si es el último administrador único sin equipo, borrar su información
     for neg_id in {negocio_id_actual, negocio_propio_id}:
         if not neg_id:
             continue
@@ -474,7 +483,6 @@ def eliminar_mi_cuenta(current_user: Usuario = Depends(get_current_user), db: Se
         db.query(Gasto).filter(Gasto.negocio_id == neg_id).delete(synchronize_session=False)
         db.query(AuditoriaLog).filter(AuditoriaLog.negocio_id == neg_id).delete(synchronize_session=False)
         db.query(Repuesto).filter(Repuesto.negocio_id == neg_id).delete(synchronize_session=False)
-        db.query(Negocio).filter(Negocio.id == neg_id).delete(synchronize_session=False)
 
     db.delete(usuario_db)
     db.commit()
@@ -515,13 +523,13 @@ def invitar_o_crear_usuario(
     validar_password_segura(req.password or "")
     nombre_limpio = (req.nombre or "").strip() or email_limpio.split("@")[0]
 
-    negocio_propio_id = str(uuid.uuid4())
-    db.add(Negocio(id=negocio_propio_id, nombre=f"Taller de {nombre_limpio}"))
+    negocio_propio_id = uuid.uuid4()
+    ahora = datetime.now(timezone.utc)
 
     nuevo = Usuario(
-        id=str(uuid.uuid4()),
+        id=uuid.uuid4(),
         negocio_id=negocio_propio_id,
-        negocio_propio_id=negocio_propio_id,
+        propio_negocio_id=negocio_propio_id,
         rol_propio="ADMIN",
         invitacion_negocio_id=current_user.negocio_id,
         invitacion_rol=req.rol,
@@ -531,7 +539,8 @@ def invitar_o_crear_usuario(
         password_hash=pwd_context.hash(req.password),
         rol="ADMIN",
         activo=True,
-        created_at=datetime.now(timezone.utc),
+        created_at=ahora,
+        updated_at=ahora,
     )
     db.add(nuevo)
     db.commit()
@@ -551,8 +560,8 @@ def responder_invitacion(
         raise HTTPException(status_code=400, detail="No tienes invitaciones pendientes en este momento.")
 
     if aceptar:
-        if not usuario_db.negocio_propio_id:
-            usuario_db.negocio_propio_id = usuario_db.negocio_id
+        if not usuario_db.propio_negocio_id:
+            usuario_db.propio_negocio_id = usuario_db.negocio_id
             usuario_db.rol_propio = usuario_db.rol
 
         usuario_db.negocio_id = usuario_db.invitacion_negocio_id
@@ -560,6 +569,7 @@ def responder_invitacion(
         usuario_db.invitacion_negocio_id = None
         usuario_db.invitacion_rol = None
         usuario_db.invitacion_remitente = None
+        usuario_db.updated_at = datetime.now(timezone.utc)
         db.commit()
         db.refresh(usuario_db)
 
@@ -593,11 +603,12 @@ def salir_del_equipo(
     if not usuario_db:
         raise HTTPException(status_code=404, detail="Usuario no encontrado.")
 
-    if not usuario_db.negocio_propio_id or usuario_db.negocio_id == usuario_db.negocio_propio_id:
+    if not usuario_db.propio_negocio_id or str(usuario_db.negocio_id) == str(usuario_db.propio_negocio_id):
         raise HTTPException(status_code=400, detail="Actualmente ya estás en tu propio espacio privado.")
 
-    usuario_db.negocio_id = usuario_db.negocio_propio_id
+    usuario_db.negocio_id = usuario_db.propio_negocio_id
     usuario_db.rol = usuario_db.rol_propio or "ADMIN"
+    usuario_db.updated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(usuario_db)
 
@@ -619,7 +630,8 @@ def sync_push(
     procesados = {"repuestos": 0, "eliminados": 0, "ventas": 0, "gastos": 0, "auditoria": 0}
 
     if current_user.rol == "ADMIN":
-        for del_id in payload.eliminados:
+        for del_id_str in payload.eliminados:
+            del_id = a_uuid(del_id_str)
             existente = db.query(Repuesto).filter(Repuesto.id == del_id, Repuesto.negocio_id == neg_id).first()
             if existente:
                 db.query(DetalleVenta).filter(DetalleVenta.repuesto_id == del_id).delete()
@@ -627,12 +639,13 @@ def sync_push(
                 procesados["eliminados"] += 1
 
     for r in payload.repuestos:
-        existente = db.query(Repuesto).filter(Repuesto.id == r.id, Repuesto.negocio_id == neg_id).first()
+        rep_id = a_uuid(r.id)
+        existente = db.query(Repuesto).filter(Repuesto.id == rep_id, Repuesto.negocio_id == neg_id).first()
         if not existente:
             if current_user.rol != "ADMIN":
                 continue
             nuevo_rep = Repuesto(
-                id=r.id,
+                id=rep_id,
                 negocio_id=neg_id,
                 codigo=r.codigo,
                 nombre=r.nombre,
@@ -645,7 +658,7 @@ def sync_push(
                 stock_minimo=r.stock_minimo,
                 created_at=r.created_at or r.updated_at,
                 updated_at=r.updated_at,
-                updated_by=r.updated_by or current_user.id,
+                updated_by=a_uuid(r.updated_by) if r.updated_by else current_user.id,
                 deleted_at=r.deleted_at,
             )
             db.add(nuevo_rep)
@@ -670,12 +683,13 @@ def sync_push(
                 procesados["repuestos"] += 1
 
     for v in payload.ventas:
-        venta_existente = db.query(Venta).filter(Venta.id == v.id, Venta.negocio_id == neg_id).first()
+        venta_id = a_uuid(v.id)
+        venta_existente = db.query(Venta).filter(Venta.id == venta_id, Venta.negocio_id == neg_id).first()
         if not venta_existente:
             nueva_venta = Venta(
-                id=v.id,
+                id=venta_id,
                 negocio_id=neg_id,
-                usuario_id=v.usuario_id,
+                usuario_id=a_uuid(v.usuario_id),
                 cliente_nombre=v.cliente_nombre,
                 metodo_pago=v.metodo_pago,
                 total=v.total,
@@ -685,17 +699,18 @@ def sync_push(
             )
             db.add(nueva_venta)
             for d in v.detalles:
+                rep_det_id = a_uuid(d.repuesto_id)
                 db.add(
                     DetalleVenta(
-                        id=d.id,
-                        venta_id=v.id,
-                        repuesto_id=d.repuesto_id,
+                        id=a_uuid(d.id),
+                        venta_id=venta_id,
+                        repuesto_id=rep_det_id,
                         cantidad=d.cantidad,
                         precio_unitario=d.precio_unitario,
                         subtotal=d.subtotal,
                     )
                 )
-                rep = db.query(Repuesto).filter(Repuesto.id == d.repuesto_id, Repuesto.negocio_id == neg_id).first()
+                rep = db.query(Repuesto).filter(Repuesto.id == rep_det_id, Repuesto.negocio_id == neg_id).first()
                 if rep:
                     rep.stock_actual = max(0, rep.stock_actual - d.cantidad)
                     rep.updated_at = v.updated_at
@@ -707,32 +722,35 @@ def sync_push(
                 venta_existente.metodo_pago = v.metodo_pago
                 venta_existente.updated_at = v.updated_at
                 for d in v.detalles:
-                    det_existente = db.query(DetalleVenta).filter(DetalleVenta.id == d.id).first()
+                    det_id = a_uuid(d.id)
+                    det_existente = db.query(DetalleVenta).filter(DetalleVenta.id == det_id).first()
                     if not det_existente:
+                        rep_det_id = a_uuid(d.repuesto_id)
                         db.add(
                             DetalleVenta(
-                                id=d.id,
-                                venta_id=v.id,
-                                repuesto_id=d.repuesto_id,
+                                id=det_id,
+                                venta_id=venta_id,
+                                repuesto_id=rep_det_id,
                                 cantidad=d.cantidad,
                                 precio_unitario=d.precio_unitario,
                                 subtotal=d.subtotal,
                             )
                         )
-                        rep = db.query(Repuesto).filter(Repuesto.id == d.repuesto_id, Repuesto.negocio_id == neg_id).first()
+                        rep = db.query(Repuesto).filter(Repuesto.id == rep_det_id, Repuesto.negocio_id == neg_id).first()
                         if rep:
                             rep.stock_actual = max(0, rep.stock_actual - d.cantidad)
                             rep.updated_at = v.updated_at
                 procesados["ventas"] += 1
 
     for g in payload.gastos:
-        gasto_existente = db.query(Gasto).filter(Gasto.id == g.id, Gasto.negocio_id == neg_id).first()
+        gasto_id = a_uuid(g.id)
+        gasto_existente = db.query(Gasto).filter(Gasto.id == gasto_id, Gasto.negocio_id == neg_id).first()
         if not gasto_existente:
             db.add(
                 Gasto(
-                    id=g.id,
+                    id=gasto_id,
                     negocio_id=neg_id,
-                    usuario_id=g.usuario_id,
+                    usuario_id=a_uuid(g.usuario_id),
                     categoria=g.categoria,
                     descripcion=g.descripcion,
                     monto=g.monto,
@@ -744,14 +762,15 @@ def sync_push(
             procesados["gastos"] += 1
 
     for a in payload.auditoria:
-        if not db.query(AuditoriaLog).filter(AuditoriaLog.id == a.id, AuditoriaLog.negocio_id == neg_id).first():
+        aud_id = a_uuid(a.id)
+        if not db.query(AuditoriaLog).filter(AuditoriaLog.id == aud_id, AuditoriaLog.negocio_id == neg_id).first():
             db.add(
                 AuditoriaLog(
-                    id=a.id,
+                    id=aud_id,
                     negocio_id=neg_id,
-                    usuario_id=a.usuario_id,
+                    usuario_id=a_uuid(a.usuario_id),
                     tabla_afectada=a.tabla_afectada,
-                    registro_id=a.registro_id,
+                    registro_id=a_uuid(a.registro_id),
                     accion=a.accion,
                     detalle_anterior=a.detalle_anterior,
                     detalle_nuevo=a.detalle_nuevo,
@@ -780,22 +799,22 @@ def sync_pull(
         detalles = db.query(DetalleVenta).filter(DetalleVenta.venta_id == v.id).all()
         ventas_data.append(
             {
-                "id": v.id,
-                "usuario_id": v.usuario_id,
+                "id": str(v.id),
+                "usuario_id": str(v.usuario_id),
                 "cliente_nombre": v.cliente_nombre,
                 "metodo_pago": v.metodo_pago,
-                "total": v.total,
+                "total": float(v.total),
                 "estado": v.estado,
                 "created_at": v.created_at.isoformat(),
                 "updated_at": v.updated_at.isoformat(),
                 "detalles": [
                     {
-                        "id": d.id,
-                        "venta_id": d.venta_id,
-                        "repuesto_id": d.repuesto_id,
+                        "id": str(d.id),
+                        "venta_id": str(d.venta_id),
+                        "repuesto_id": str(d.repuesto_id),
                         "cantidad": d.cantidad,
-                        "precio_unitario": d.precio_unitario,
-                        "subtotal": d.subtotal,
+                        "precio_unitario": float(d.precio_unitario),
+                        "subtotal": float(d.subtotal),
                     }
                     for d in detalles
                 ],
@@ -816,24 +835,24 @@ def sync_pull(
         "server_time": datetime.now(timezone.utc).isoformat(),
         "usuario_actual": serializar_sesion_usuario(current_user),
         "usuarios": [
-            {"id": u.id, "nombre": u.nombre, "email": u.email, "rol": u.rol, "activo": u.activo}
+            {"id": str(u.id), "nombre": u.nombre, "email": u.email, "rol": u.rol, "activo": u.activo}
             for u in usuarios
         ],
         "repuestos": [
             {
-                "id": r.id,
+                "id": str(r.id),
                 "codigo": r.codigo,
                 "nombre": r.nombre,
                 "marca_compatible": r.marca_compatible,
                 "categoria": r.categoria,
                 "foto": r.foto,
-                "precio_compra": r.precio_compra,
-                "precio_venta": r.precio_venta,
+                "precio_compra": float(r.precio_compra) if current_user.rol == "ADMIN" else 0.0,
+                "precio_venta": float(r.precio_venta),
                 "stock_actual": max(0, r.stock_actual),
                 "stock_minimo": r.stock_minimo,
                 "created_at": (r.created_at or r.updated_at).isoformat(),
                 "updated_at": r.updated_at.isoformat(),
-                "updated_by": r.updated_by,
+                "updated_by": str(r.updated_by) if r.updated_by else None,
                 "deleted_at": r.deleted_at.isoformat() if r.deleted_at else None,
             }
             for r in repuestos
@@ -841,11 +860,11 @@ def sync_pull(
         "ventas": ventas_data,
         "gastos": [
             {
-                "id": g.id,
-                "usuario_id": g.usuario_id,
+                "id": str(g.id),
+                "usuario_id": str(g.usuario_id),
                 "categoria": g.categoria,
                 "descripcion": g.descripcion,
-                "monto": g.monto,
+                "monto": float(g.monto),
                 "metodo_pago": g.metodo_pago,
                 "created_at": g.created_at.isoformat(),
                 "updated_at": g.updated_at.isoformat(),
@@ -854,10 +873,10 @@ def sync_pull(
         ],
         "auditoria": [
             {
-                "id": l.id,
-                "usuario_id": l.usuario_id,
+                "id": str(l.id),
+                "usuario_id": str(l.usuario_id),
                 "tabla_afectada": l.tabla_afectada,
-                "registro_id": l.registro_id,
+                "registro_id": str(l.registro_id),
                 "accion": l.accion,
                 "detalle_anterior": l.detalle_anterior,
                 "detalle_nuevo": l.detalle_nuevo,
