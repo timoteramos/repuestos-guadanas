@@ -1,4 +1,4 @@
-const CACHE_NAME = 'guadanas-pos-v13';
+const CACHE_NAME = 'guadanas-pos-v17';
 const ASSETS = [
   './',
   './index.html',
@@ -28,7 +28,13 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  if (event.request.url.includes('/auth/') || event.request.url.includes('/sync/') || event.request.url.includes('/usuarios')) {
+  if (
+    event.request.url.includes('/auth/') ||
+    event.request.url.includes('/sync/') ||
+    event.request.url.includes('/usuarios') ||
+    event.request.url.includes('/equipo/') ||
+    event.request.url.includes('/health')
+  ) {
     return;
   }
   event.respondWith(

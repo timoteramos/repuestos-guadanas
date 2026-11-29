@@ -27,6 +27,7 @@ let filtroInventarioActual = 'todos';
 let tablaVentasActual = 'ventas';
 let fotoBase64Actual = null;
 let productoExistenteDetectado = null;
+let clienteCobroSeleccionado = null;
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').catch(console.error);
@@ -92,6 +93,12 @@ function mostrarErrorCaja(elementId, mensaje) {
 
 function esMetodoPagoPendiente(metodo) {
   return metodo === 'Pagos Pendientes' || metodo === 'Fiado';
+}
+
+function esVentaPendienteDePago(v) {
+  return esMetodoPagoPendiente(v.metodo_pago) &&
+    (v.estado === 'PAGO_PENDIENTE' || v.estado === 'FIADO_PENDIENTE') &&
+    Number(v.total || 0) > 0;
 }
 
 // --- AUTENTICACIÓN, REGISTRO, INVITACIONES Y ELIMINACIÓN DE CUENTA ---
@@ -367,6 +374,7 @@ function mostrarTab(tabId, btn) {
 function abrirVistaVentasPendientes() {
   document.querySelectorAll('.tab-content').forEach(t => t.classList.add('hidden'));
   document.getElementById('tab-ventas-pendientes').classList.remove('hidden');
+  cerrarBoxCobroPendiente();
   renderizarTablaVentasYPendientes();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -691,16 +699,41 @@ async function guardarGasto(e) {
   sincronizarDatos();
 }
 
-// --- PUNTO DE VENTA (POS) Y TABLA DE VENTAS / PAGOS PENDIENTES ---
+// --- PUNTO DE VENTA (POS), MANO DE OBRA Y PAGOS PENDIENTES ---
 function agregarAlCarrito(rep) {
   if (rep.stock_actual <= 0) return alert('Sin cantidad disponible de este producto.');
-  const existente = carrito.find(i => i.repuesto.id === rep.id);
+  const existente = carrito.find(i => !i.esManoObra && i.repuesto.id === rep.id);
   if (existente) {
     if (existente.cantidad + 1 > rep.stock_actual) return alert('No hay más unidades disponibles.');
     existente.cantidad++;
   } else {
-    carrito.push({ repuesto: rep, cantidad: 1 });
+    carrito.push({ repuesto: rep, cantidad: 1, esManoObra: false });
   }
+  renderizarCarrito();
+}
+
+function agregarManoDeObraAlCarrito() {
+  const descInput = document.getElementById('mo-descripcion');
+  const precioInput = document.getElementById('mo-precio');
+  const desc = (descInput?.value || '').trim() || 'Mano de obra mecánico';
+  const precio = parseFloat(precioInput?.value || '0');
+
+  if (!precio || precio <= 0) {
+    return alert('Ingresa un valor válido para la mano de obra del mecánico.');
+  }
+
+  carrito.push({
+    esManoObra: true,
+    cantidad: 1,
+    repuesto: {
+      id: null,
+      nombre: `Mano de obra: ${desc}`,
+      precio_venta: precio
+    }
+  });
+
+  if (descInput) descInput.value = '';
+  if (precioInput) precioInput.value = '';
   renderizarCarrito();
 }
 
@@ -715,13 +748,22 @@ function renderizarCarrito() {
   cont.innerHTML = '';
   let total = 0;
 
+  if (carrito.length === 0) {
+    cont.innerHTML = '<p style="color:var(--muted);">Carrito vacío</p>';
+    totalEl.textContent = '$0';
+    return;
+  }
+
   carrito.forEach((item, idx) => {
     const subtotal = item.repuesto.precio_venta * item.cantidad;
     total += subtotal;
+    const etiquetaCant = item.esManoObra
+      ? `$${item.repuesto.precio_venta.toLocaleString('es-CO')}`
+      : `${item.cantidad} x $${item.repuesto.precio_venta.toLocaleString('es-CO')}`;
     cont.innerHTML += `
       <div class="item-row">
         <div>
-          <strong>${item.repuesto.nombre}</strong> (${item.cantidad} x $${item.repuesto.precio_venta.toLocaleString('es-CO')})
+          <strong>${item.repuesto.nombre}</strong> (${etiquetaCant})
         </div>
         <div>
           <strong>$${subtotal.toLocaleString('es-CO')}</strong>
@@ -733,9 +775,8 @@ function renderizarCarrito() {
 }
 
 async function confirmarVenta() {
-  if (carrito.length === 0) return alert('Agrega al menos un producto a la venta.');
+  if (carrito.length === 0) return alert('Agrega al menos un producto o mano de obra a la venta.');
   const sesion = getSession();
-  const ventaId = crypto.randomUUID();
   const ahora = new Date().toISOString();
   const metodo = document.getElementById('venta-metodo').value;
   const clienteInput = document.getElementById('venta-cliente').value.trim();
@@ -745,32 +786,79 @@ async function confirmarVenta() {
   }
 
   const cliente = clienteInput || 'Mostrador';
-  const estadoVenta = esMetodoPagoPendiente(metodo) ? 'PAGO_PENDIENTE' : 'COMPLETADA';
+  const esPendiente = esMetodoPagoPendiente(metodo);
 
   let total = 0;
   const detalles = [];
+  const itemsTexto = [];
 
   for (const item of carrito) {
     const subtotal = item.repuesto.precio_venta * item.cantidad;
     total += subtotal;
+    itemsTexto.push(item.esManoObra ? `${item.repuesto.nombre} ($${subtotal.toLocaleString('es-CO')})` : `${item.cantidad}x ${item.repuesto.nombre}`);
 
-    detalles.push({
-      id: crypto.randomUUID(),
-      venta_id: ventaId,
-      repuesto_id: item.repuesto.id,
-      cantidad: item.cantidad,
-      precio_unitario: item.repuesto.precio_venta,
-      subtotal,
-      sincronizado: 0
-    });
+    if (!item.esManoObra && item.repuesto.id) {
+      detalles.push({
+        id: crypto.randomUUID(),
+        venta_id: null,
+        repuesto_id: item.repuesto.id,
+        cantidad: item.cantidad,
+        precio_unitario: item.repuesto.precio_venta,
+        subtotal,
+        sincronizado: 0
+      });
 
-    const repLocal = await db.repuestos.get(item.repuesto.id);
-    if (repLocal) {
-      repLocal.stock_actual = Math.max(0, repLocal.stock_actual - item.cantidad);
-      repLocal.updated_at = ahora;
-      await db.repuestos.put(repLocal);
+      const repLocal = await db.repuestos.get(item.repuesto.id);
+      if (repLocal) {
+        repLocal.stock_actual = Math.max(0, repLocal.stock_actual - item.cantidad);
+        repLocal.updated_at = ahora;
+        await db.repuestos.put(repLocal);
+      }
     }
   }
+
+  // Si es Pagos Pendientes, buscar si el cliente ya tiene una deuda pendiente para sumarla
+  if (esPendiente) {
+    const todasVentas = await db.ventas.toArray();
+    const deudaExistente = todasVentas.find(
+      v => esVentaPendienteDePago(v) &&
+      (v.cliente_nombre || '').trim().toLowerCase() === cliente.toLowerCase()
+    );
+
+    if (deudaExistente) {
+      const saldoAnterior = Number(deudaExistente.total || 0);
+      deudaExistente.total = saldoAnterior + total;
+      deudaExistente.updated_at = ahora;
+      deudaExistente.sincronizado = 0;
+      await db.ventas.put(deudaExistente);
+
+      if (detalles.length > 0) {
+        detalles.forEach(d => { d.venta_id = deudaExistente.id; });
+        await db.detalle_ventas.bulkPut(detalles);
+      }
+
+      await registrarAuditoria('ventas', deudaExistente.id, 'SUMA_PAGO_PENDIENTE', { saldo_anterior: saldoAnterior }, {
+        cliente: deudaExistente.cliente_nombre,
+        metodo: 'Pagos Pendientes',
+        total: deudaExistente.total,
+        items: itemsTexto
+      });
+
+      carrito = [];
+      document.getElementById('venta-cliente').value = '';
+      renderizarCarrito();
+      await renderizarTodo();
+      alert(`Se sumaron $${total.toLocaleString('es-CO')} a la deuda pendiente de ${deudaExistente.cliente_nombre}. Nuevo saldo pendiente: $${deudaExistente.total.toLocaleString('es-CO')}.`);
+      sincronizarDatos();
+      return;
+    }
+  }
+
+  // Crear nuevo registro (ya sea venta cobrada o primera deuda pendiente del cliente)
+  const ventaId = crypto.randomUUID();
+  const estadoVenta = esPendiente ? 'PAGO_PENDIENTE' : 'COMPLETADA';
+
+  detalles.forEach(d => { d.venta_id = ventaId; });
 
   const nuevaVenta = {
     id: ventaId,
@@ -785,24 +873,29 @@ async function confirmarVenta() {
   };
 
   await db.ventas.put(nuevaVenta);
-  await db.detalle_ventas.bulkPut(detalles);
-  await registrarAuditoria('ventas', ventaId, 'VENTA_REGISTRADA', null, {
+  if (detalles.length > 0) {
+    await db.detalle_ventas.bulkPut(detalles);
+  }
+  await registrarAuditoria('ventas', ventaId, esPendiente ? 'PAGO_PENDIENTE_REGISTRADO' : 'VENTA_REGISTRADA', null, {
     cliente,
     metodo,
     total,
-    items: carrito.map(c => `${c.cantidad}x ${c.repuesto.nombre}`)
+    items: itemsTexto
   });
 
   carrito = [];
   document.getElementById('venta-cliente').value = '';
   renderizarCarrito();
   await renderizarTodo();
-  alert('Venta guardada exitosamente.');
+  alert(esPendiente
+    ? 'Registrado en Pagos Pendientes (no se suma a las ventas del día hasta que el cliente pague).'
+    : 'Venta guardada exitosamente.');
   sincronizarDatos();
 }
 
 function cambiarTablaVentas(tipo, btn) {
   tablaVentasActual = tipo;
+  cerrarBoxCobroPendiente();
   document.querySelectorAll('#tab-ventas-pendientes .filtros-bar button').forEach(b => b.classList.remove('active'));
   if (btn) btn.classList.add('active');
 
@@ -828,23 +921,117 @@ function obtenerFechaLocalYYYYMMDD(isoString) {
   return `${year}-${month}-${day}`;
 }
 
-async function marcarPagoPendienteCobrado(ventaId) {
-  const venta = await db.ventas.get(ventaId);
-  if (!venta) return;
-  if (!confirm(`¿Confirmar que ${venta.cliente_nombre} pagó $${Number(venta.total).toLocaleString('es-CO')}?`)) return;
+// --- COBRO TOTAL O PARCIAL (ABONO) DE PAGOS PENDIENTES ---
+function abrirBoxCobroPendiente(clienteNombre, saldoTotal) {
+  clienteCobroSeleccionado = { nombre: clienteNombre, saldo: saldoTotal };
+  const box = document.getElementById('box-cobro-pendiente');
+  const info = document.getElementById('cobro-cliente-info');
+  const tipo = document.getElementById('cobro-tipo');
+  const abonoInput = document.getElementById('cobro-monto-abono');
 
-  venta.estado = 'COMPLETADA';
-  venta.updated_at = new Date().toISOString();
-  venta.sincronizado = 0;
+  if (!box || !info) return;
+  info.innerHTML = `Cliente: <strong>${clienteNombre}</strong> • Saldo pendiente actual: <strong>$${Number(saldoTotal).toLocaleString('es-CO')}</strong>`;
+  if (tipo) tipo.value = 'total';
+  if (abonoInput) {
+    abonoInput.value = '';
+    abonoInput.max = saldoTotal;
+  }
+  actualizarVistaTipoCobro();
+  box.classList.remove('hidden');
+  box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
 
-  await db.ventas.put(venta);
-  await registrarAuditoria('ventas', ventaId, 'PAGO_PENDIENTE_COBRADO', null, {
-    cliente: venta.cliente_nombre,
-    total: venta.total,
-    metodo: 'Pago Pendiente Cobrado'
+function cerrarBoxCobroPendiente() {
+  clienteCobroSeleccionado = null;
+  const box = document.getElementById('box-cobro-pendiente');
+  if (box) box.classList.add('hidden');
+}
+
+function actualizarVistaTipoCobro() {
+  const tipo = document.getElementById('cobro-tipo')?.value || 'total';
+  const boxParcial = document.getElementById('box-cobro-parcial');
+  if (!boxParcial) return;
+  if (tipo === 'parcial') {
+    boxParcial.classList.remove('hidden');
+  } else {
+    boxParcial.classList.add('hidden');
+  }
+}
+
+async function confirmarCobroPendiente() {
+  if (!clienteCobroSeleccionado) return;
+  const sesion = getSession();
+  const ahora = new Date().toISOString();
+  const tipo = document.getElementById('cobro-tipo')?.value || 'total';
+  const saldoTotal = Number(clienteCobroSeleccionado.saldo || 0);
+
+  let montoPagado = saldoTotal;
+  if (tipo === 'parcial') {
+    montoPagado = parseFloat(document.getElementById('cobro-monto-abono')?.value || '0');
+    if (!montoPagado || montoPagado <= 0) {
+      return alert('Escribe el valor que el cliente va a pagar.');
+    }
+    if (montoPagado > saldoTotal) {
+      return alert(`El abono no puede ser mayor al saldo pendiente ($${saldoTotal.toLocaleString('es-CO')}).`);
+    }
+  }
+
+  const todasVentas = await db.ventas.toArray();
+  const deudasCliente = todasVentas
+    .filter(v => esVentaPendienteDePago(v) && (v.cliente_nombre || '').trim().toLowerCase() === clienteCobroSeleccionado.nombre.trim().toLowerCase())
+    .sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+
+  let restantePorAplicar = montoPagado;
+  for (const d of deudasCliente) {
+    if (restantePorAplicar <= 0) break;
+    const saldoFila = Number(d.total || 0);
+    if (restantePorAplicar >= saldoFila) {
+      restantePorAplicar -= saldoFila;
+      d.total = 0;
+      d.estado = 'COMPLETADA';
+      d.updated_at = ahora;
+      d.sincronizado = 0;
+      await db.ventas.put(d);
+    } else {
+      d.total = saldoFila - restantePorAplicar;
+      restantePorAplicar = 0;
+      d.updated_at = ahora;
+      d.sincronizado = 0;
+      await db.ventas.put(d);
+    }
+  }
+
+  const saldoRestante = Math.max(0, saldoTotal - montoPagado);
+
+  // Registrar el dinero efectivamente recibido hoy como ingreso real
+  const ingresoId = crypto.randomUUID();
+  const conceptoIngreso = saldoRestante === 0
+    ? `${clienteCobroSeleccionado.nombre} (Pago total deuda pendiente)`
+    : `${clienteCobroSeleccionado.nombre} (Abono deuda pendiente — Resta $${saldoRestante.toLocaleString('es-CO')})`;
+
+  await db.ventas.put({
+    id: ingresoId,
+    usuario_id: sesion.usuario.id,
+    cliente_nombre: conceptoIngreso,
+    metodo_pago: 'Abono Fiado',
+    total: montoPagado,
+    estado: 'COMPLETADA',
+    created_at: ahora,
+    updated_at: ahora,
+    sincronizado: 0
   });
 
+  await registrarAuditoria('ventas', ingresoId, 'PAGO_PENDIENTE_COBRADO', null, {
+    cliente: clienteCobroSeleccionado.nombre,
+    total: montoPagado,
+    metodo: saldoRestante === 0 ? 'Pago Total Fiado' : `Abono Fiado (Resta $${saldoRestante.toLocaleString('es-CO')})`
+  });
+
+  cerrarBoxCobroPendiente();
   await renderizarTodo();
+  alert(saldoRestante === 0
+    ? `Pago total de $${montoPagado.toLocaleString('es-CO')} registrado. La deuda quedó saldada.`
+    : `Abono de $${montoPagado.toLocaleString('es-CO')} registrado en los ingresos de hoy. Saldo pendiente restante: $${saldoRestante.toLocaleString('es-CO')}.`);
   sincronizarDatos();
 }
 
@@ -855,6 +1042,7 @@ async function renderizarTablaVentasYPendientes() {
   const ventas = await db.ventas.orderBy('created_at').reverse().toArray();
   const detalles = await db.detalle_ventas.toArray();
   const repuestos = await db.repuestos.toArray();
+  const logs = await db.auditoria_logs.toArray();
 
   const mapaRep = Object.fromEntries(repuestos.map(r => [r.id, r.nombre]));
   const detallesPorVenta = {};
@@ -864,10 +1052,38 @@ async function renderizarTablaVentasYPendientes() {
     detallesPorVenta[d.venta_id].push(`${d.cantidad}x ${nombreProd}`);
   });
 
+  logs.forEach(l => {
+    if (l.tabla_afectada === 'ventas' && l.detalle_nuevo && Array.isArray(l.detalle_nuevo.items)) {
+      if (!detallesPorVenta[l.registro_id] || detallesPorVenta[l.registro_id].length === 0) {
+        detallesPorVenta[l.registro_id] = l.detalle_nuevo.items;
+      }
+    }
+  });
+
   if (tablaVentasActual === 'pendientes') {
-    const pendientesLista = ventas.filter(v => esMetodoPagoPendiente(v.metodo_pago));
-    if (pendientesLista.length === 0) {
-      cont.innerHTML = '<p style="color:var(--muted);">No hay pagos pendientes registrados.</p>';
+    // Agrupar deudas pendientes activas por cliente para sumar sus valores
+    const deudasPorCliente = {};
+    ventas.filter(v => esVentaPendienteDePago(v)).forEach(v => {
+      const clave = (v.cliente_nombre || 'Cliente').trim().toLowerCase();
+      if (!deudasPorCliente[clave]) {
+        deudasPorCliente[clave] = {
+          cliente_nombre: v.cliente_nombre.trim(),
+          total: 0,
+          ultimaFecha: v.created_at,
+          items: []
+        };
+      }
+      deudasPorCliente[clave].total += Number(v.total || 0);
+      if (new Date(v.created_at) > new Date(deudasPorCliente[clave].ultimaFecha)) {
+        deudasPorCliente[clave].ultimaFecha = v.created_at;
+      }
+      const its = detallesPorVenta[v.id] || [];
+      deudasPorCliente[clave].items.push(...its);
+    });
+
+    const listaAgrupada = Object.values(deudasPorCliente).filter(c => c.total > 0);
+    if (listaAgrupada.length === 0) {
+      cont.innerHTML = '<p style="color:var(--muted);">No hay pagos pendientes por cobrar.</p>';
       return;
     }
 
@@ -877,36 +1093,36 @@ async function renderizarTablaVentasYPendientes() {
           <tr>
             <th>Cliente</th>
             <th>Detalle</th>
-            <th>Valor</th>
-            <th>Estado</th>
+            <th>Deuda Total</th>
+            <th>Acción</th>
           </tr>
         </thead>
         <tbody>`;
 
-    pendientesLista.forEach(f => {
-      const fecha = new Date(f.created_at).toLocaleDateString('es-CO');
-      const itemsTxt = (detallesPorVenta[f.id] || []).join(', ') || 'Venta';
-      const estaPendiente = f.estado === 'PAGO_PENDIENTE' || f.estado === 'FIADO_PENDIENTE';
-      const accionHtml = estaPendiente
-        ? `<button class="small" onclick="marcarPagoPendienteCobrado('${f.id}')">Cobrar</button>`
-        : `<span style="color:var(--primary); font-weight:bold;">Pagado</span>`;
+    listaAgrupada.forEach(c => {
+      const fecha = new Date(c.ultimaFecha).toLocaleDateString('es-CO');
+      const itemsTxt = c.items.length > 0 ? c.items.join(', ') : 'Cuenta pendiente';
+      const nombreEscapado = c.cliente_nombre.replace(/'/g, "\\'");
 
       html += `
         <tr>
-          <td><strong>${f.cliente_nombre}</strong><br><small style="color:var(--muted);">${fecha}</small></td>
+          <td><strong>${c.cliente_nombre}</strong><br><small style="color:var(--muted);">${fecha}</small></td>
           <td>${itemsTxt}</td>
-          <td><strong>$${Number(f.total).toLocaleString('es-CO')}</strong></td>
-          <td>${accionHtml}</td>
+          <td><strong style="color:var(--danger);">$${Number(c.total).toLocaleString('es-CO')}</strong></td>
+          <td><button class="small" onclick="abrirBoxCobroPendiente('${nombreEscapado}', ${c.total})">Cobrar</button></td>
         </tr>`;
     });
 
     html += '</tbody></table>';
     cont.innerHTML = html;
   } else {
+    // En Registro de Ventas NO aparecen las ventas de Pagos Pendientes (ni cuando están pendientes ni su fila original)
     const fechaSeleccionada = document.getElementById('filtro-fecha-ventas')?.value || '';
-    const ventasFiltradas = fechaSeleccionada
-      ? ventas.filter(v => obtenerFechaLocalYYYYMMDD(v.created_at) === fechaSeleccionada)
-      : ventas;
+    const ventasFiltradas = ventas.filter(v => {
+      if (esMetodoPagoPendiente(v.metodo_pago)) return false;
+      if (fechaSeleccionada && obtenerFechaLocalYYYYMMDD(v.created_at) !== fechaSeleccionada) return false;
+      return true;
+    });
 
     if (ventasFiltradas.length === 0) {
       cont.innerHTML = `<p style="color:var(--muted);">${fechaSeleccionada ? 'No hubo ventas registradas en la fecha seleccionada.' : 'No hay ventas registradas aún.'}</p>`;
@@ -918,7 +1134,7 @@ async function renderizarTablaVentasYPendientes() {
         <thead>
           <tr>
             <th>Fecha</th>
-            <th>Cliente / Productos</th>
+            <th>Cliente / Detalle</th>
             <th>Pago</th>
             <th>Total</th>
           </tr>
@@ -929,13 +1145,12 @@ async function renderizarTablaVentasYPendientes() {
       const fecha = new Date(v.created_at).toLocaleString('es-CO', {
         day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'
       });
-      const itemsTxt = (detallesPorVenta[v.id] || []).join(', ') || 'Venta';
-      const etiquetaPago = esMetodoPagoPendiente(v.metodo_pago) ? 'Pagos Pendientes' : v.metodo_pago;
+      const itemsTxt = (detallesPorVenta[v.id] || []).join(', ') || (v.metodo_pago === 'Abono Fiado' ? 'Ingreso por abono/pago de deuda' : 'Venta');
       html += `
         <tr>
           <td>${fecha}</td>
           <td><strong>${v.cliente_nombre}</strong><br><small>${itemsTxt}</small></td>
-          <td>${etiquetaPago}</td>
+          <td>${v.metodo_pago}</td>
           <td><strong>$${Number(v.total).toLocaleString('es-CO')}</strong></td>
         </tr>`;
     });
@@ -945,19 +1160,22 @@ async function renderizarTablaVentasYPendientes() {
   }
 }
 
-// --- DASHBOARD DE INICIO ---
+// --- DASHBOARD DE INICIO (SOLO DINERO REAL COBRADO Y INGRESOS NETOS) ---
 async function renderizarDashboardInicio(repuestos) {
   const ventas = await db.ventas.toArray();
   const gastos = await db.gastos.toArray();
   const hoyStr = obtenerFechaLocalYYYYMMDD(new Date().toISOString());
 
-  const ventasHoy = ventas.filter(v => obtenerFechaLocalYYYYMMDD(v.created_at) === hoyStr);
-  const totalVendidoHoy = ventasHoy.reduce((acc, v) => acc + Number(v.total || 0), 0);
+  // Solo contar dinero efectivamente ingresado (excluye ventas fiadas pendientes)
+  const ingresosReales = ventas.filter(v => !esMetodoPagoPendiente(v.metodo_pago));
+
+  const ingresosHoyLista = ingresosReales.filter(v => obtenerFechaLocalYYYYMMDD(v.created_at) === hoyStr);
+  const totalVendidoHoy = ingresosHoyLista.reduce((acc, v) => acc + Number(v.total || 0), 0);
 
   const totalHoyEl = document.getElementById('inicio-total-hoy');
   const cantHoyEl = document.getElementById('inicio-cantidad-ventas-hoy');
   if (totalHoyEl) totalHoyEl.textContent = `$${totalVendidoHoy.toLocaleString('es-CO')}`;
-  if (cantHoyEl) cantHoyEl.textContent = `${ventasHoy.length} ${ventasHoy.length === 1 ? 'venta registrada' : 'ventas registradas'} hoy`;
+  if (cantHoyEl) cantHoyEl.textContent = `${ingresosHoyLista.length} ${ingresosHoyLista.length === 1 ? 'ingreso registrado' : 'ingresos registrados'} hoy`;
 
   const gastosHoy = gastos.filter(g => obtenerFechaLocalYYYYMMDD(g.created_at) === hoyStr);
   const totalGastosHoy = gastosHoy.reduce((acc, g) => acc + Number(g.monto || 0), 0);
@@ -975,11 +1193,25 @@ async function renderizarDashboardInicio(repuestos) {
     ingresosHoyEl.style.color = ingresosNetosHoy < 0 ? 'var(--danger)' : '#0284c7';
   }
 
+  // Costo total del inventario actual (precio_compra * stock_actual)
+  const costoTotalInv = repuestos.reduce((acc, r) => {
+    const cant = Math.max(0, Number(r.stock_actual || 0));
+    const costo = Number(r.precio_compra || 0);
+    return acc + (cant * costo);
+  }, 0);
+  const unidadesTotalesInv = repuestos.reduce((acc, r) => acc + Math.max(0, Number(r.stock_actual || 0)), 0);
+
+  const costoInvEl = document.getElementById('inicio-costo-inventario');
+  const unidadesInvEl = document.getElementById('inicio-unidades-inventario');
+  if (costoInvEl) costoInvEl.textContent = `$${costoTotalInv.toLocaleString('es-CO')}`;
+  if (unidadesInvEl) unidadesInvEl.textContent = `${unidadesTotalesInv} unidades en inventario`;
+
+  // Tabla oculta de ingresos netos diarios
   const tablaIngresosCont = document.getElementById('contenedor-tabla-ingresos');
   if (tablaIngresosCont) {
     const resumenPorDia = {};
 
-    ventas.forEach(v => {
+    ingresosReales.forEach(v => {
       const f = obtenerFechaLocalYYYYMMDD(v.created_at);
       if (!resumenPorDia[f]) resumenPorDia[f] = { ventas: 0, gastos: 0 };
       resumenPorDia[f].ventas += Number(v.total || 0);
@@ -1000,7 +1232,7 @@ async function renderizarDashboardInicio(repuestos) {
           <thead>
             <tr>
               <th>Fecha</th>
-              <th>Valor (Ingresos del día)</th>
+              <th>Valor (Ingresos netos del día)</th>
             </tr>
           </thead>
           <tbody>`;
@@ -1023,6 +1255,7 @@ async function renderizarDashboardInicio(repuestos) {
     }
   }
 
+  // Gráfica de la semana relacionada a INGRESOS NETOS (cobrado - gastos)
   const graficaEl = document.getElementById('inicio-grafica-semana');
   if (graficaEl) {
     const diasSemana = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
@@ -1032,31 +1265,43 @@ async function renderizarDashboardInicio(repuestos) {
       const d = new Date();
       d.setDate(d.getDate() - i);
       const key = obtenerFechaLocalYYYYMMDD(d.toISOString());
-      const sumaDia = ventas
+
+      const cobradoDia = ingresosReales
         .filter(v => obtenerFechaLocalYYYYMMDD(v.created_at) === key)
         .reduce((acc, v) => acc + Number(v.total || 0), 0);
 
+      const gastadoDia = gastos
+        .filter(g => obtenerFechaLocalYYYYMMDD(g.created_at) === key)
+        .reduce((acc, g) => acc + Number(g.monto || 0), 0);
+
+      const netoDia = cobradoDia - gastadoDia;
+
       ultimos7.push({
         label: diasSemana[d.getDay()],
-        total: sumaDia,
+        neto: netoDia,
         esHoy: i === 0
       });
     }
 
-    const maxValor = Math.max(...ultimos7.map(d => d.total), 1);
+    const maxValor = Math.max(...ultimos7.map(d => Math.max(0, d.neto)), 1);
     graficaEl.innerHTML = ultimos7.map(d => {
-      const porcentajeAltura = Math.round((d.total / maxValor) * 100);
-      const textoCorto = d.total >= 1000 ? `$${Math.round(d.total / 1000)}k` : (d.total > 0 ? `$${d.total}` : '$0');
+      const valorPositivo = Math.max(0, d.neto);
+      const porcentajeAltura = Math.round((valorPositivo / maxValor) * 100);
+      const absVal = Math.abs(d.neto);
+      const signo = d.neto < 0 ? '-' : '';
+      const textoCorto = absVal >= 1000 ? `${signo}$${Math.round(absVal / 1000)}k` : (d.neto !== 0 ? `${signo}$${absVal}` : '$0');
+      const colorBarra = d.neto < 0 ? 'background: var(--danger);' : '';
       return `
         <div class="bar-col">
-          <div class="bar-val">${textoCorto}</div>
-          <div class="bar-fill ${d.esHoy ? 'today' : ''}" style="height: ${Math.max(4, porcentajeAltura)}%;"></div>
+          <div class="bar-val" style="${d.neto < 0 ? 'color:var(--danger);' : ''}">${textoCorto}</div>
+          <div class="bar-fill ${d.esHoy ? 'today' : ''}" style="height: ${Math.max(4, porcentajeAltura)}%; ${colorBarra}"></div>
           <div class="bar-day">${d.label}</div>
         </div>
       `;
     }).join('');
   }
 
+  // Productos con pocas unidades
   const pocosEl = document.getElementById('inicio-pocos-productos');
   if (pocosEl) {
     const escasos = repuestos
@@ -1109,29 +1354,31 @@ async function exportarExcelCompleto() {
     'Compatibilidad': r.marca_compatible || 'Universal',
     'Cantidad Actual': Math.max(0, r.stock_actual),
     'Precio Compra ($)': Number(r.precio_compra || 0),
+    'Costo Total Bodega ($)': Math.max(0, r.stock_actual) * Number(r.precio_compra || 0),
     'Precio Venta ($)': Number(r.precio_venta || 0),
     'Valor Inventario Venta ($)': Math.max(0, r.stock_actual) * Number(r.precio_venta || 0),
     'Fecha Ingreso': new Date(r.created_at || r.updated_at).toLocaleString('es-CO')
   }));
 
-  const hojaVentas = ventas.map(v => ({
-    'Fecha y Hora': new Date(v.created_at).toLocaleString('es-CO'),
-    'Cliente': v.cliente_nombre,
-    'Productos': (detallesPorVenta[v.id] || []).join(', '),
-    'Medio de Pago': esMetodoPagoPendiente(v.metodo_pago) ? 'Pagos Pendientes' : v.metodo_pago,
-    'Estado': v.estado,
-    'Total ($)': Number(v.total || 0),
-    'Vendedor': mapaUsuarios[v.usuario_id] || 'Sistema'
-  }));
+  const hojaVentas = ventas
+    .filter(v => !esMetodoPagoPendiente(v.metodo_pago))
+    .map(v => ({
+      'Fecha y Hora': new Date(v.created_at).toLocaleString('es-CO'),
+      'Cliente': v.cliente_nombre,
+      'Productos': (detallesPorVenta[v.id] || []).join(', '),
+      'Medio de Pago': v.metodo_pago,
+      'Estado': v.estado,
+      'Total ($)': Number(v.total || 0),
+      'Vendedor': mapaUsuarios[v.usuario_id] || 'Sistema'
+    }));
 
   const hojaPendientes = ventas
-    .filter(v => esMetodoPagoPendiente(v.metodo_pago))
+    .filter(v => esVentaPendienteDePago(v))
     .map(f => ({
       'Fecha': new Date(f.created_at).toLocaleString('es-CO'),
       'Cliente': f.cliente_nombre,
       'Productos': (detallesPorVenta[f.id] || []).join(', '),
-      'Valor ($)': Number(f.total || 0),
-      'Estado': (f.estado === 'PAGO_PENDIENTE' || f.estado === 'FIADO_PENDIENTE') ? 'Pendiente por cobrar' : 'Pagado'
+      'Saldo Pendiente ($)': Number(f.total || 0)
     }));
 
   const hojaGastos = gastos.map(g => ({
@@ -1149,7 +1396,7 @@ async function exportarExcelCompleto() {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(hojaGastos.length ? hojaGastos : [{ Mensaje: 'Sin datos' }]), 'Gastos');
 
   const fechaHoy = new Date().toISOString().slice(0, 10);
-  XLSX.writeFile(wb, `Reporte_Guadanas_POS_${fechaHoy}.xlsx`);
+  XLSX.writeFile(wb, `Reporte_Taller_Guadanas_${fechaHoy}.xlsx`);
 }
 
 // --- INVITAR / CREAR USUARIOS EN EL EQUIPO (SOLO ADMIN) ---
@@ -1218,7 +1465,13 @@ function formatearDetalleLog(accion, det) {
     const cant = det.cantidad ?? det.stock ?? 0;
     return `${det.nombre || 'Producto'} • Nueva cantidad: ${cant}`;
   }
-  if (accion === 'VENTA_REGISTRADA' || accion === 'PAGO_PENDIENTE_COBRADO' || accion === 'FIADO_PAGADO') {
+  if (
+    accion === 'VENTA_REGISTRADA' ||
+    accion === 'PAGO_PENDIENTE_REGISTRADO' ||
+    accion === 'SUMA_PAGO_PENDIENTE' ||
+    accion === 'PAGO_PENDIENTE_COBRADO' ||
+    accion === 'FIADO_PAGADO'
+  ) {
     const items = Array.isArray(det.items) ? det.items.join(', ') : '';
     const metodoTxt = esMetodoPagoPendiente(det.metodo) ? 'Pagos Pendientes' : (det.metodo || '');
     return `${items ? items + ' • ' : ''}Total: $${Number(det.total || 0).toLocaleString('es-CO')} (${metodoTxt}) • Cliente: ${det.cliente || 'Mostrador'}`;
@@ -1292,6 +1545,7 @@ async function renderizarTodo() {
   invLista.innerHTML = invFiltrados.length === 0 ? '<p style="color:var(--muted);">No hay productos en esta vista.</p>' : '';
   invFiltrados.forEach(r => {
     const cantSegura = Math.max(0, r.stock_actual);
+    const costoTotalFila = cantSegura * Number(r.precio_compra || 0);
     const fechaIngreso = new Date(r.created_at || r.updated_at).toLocaleDateString('es-CO');
     const imgHtml = r.foto ? `<img src="${r.foto}" class="prod-thumb" alt="${r.nombre}">` : '';
     const controlesAdmin = esAdmin ? `
@@ -1311,6 +1565,7 @@ async function renderizarTodo() {
             <strong>[${r.codigo}] ${r.nombre}</strong><br>
             <small>Compatibilidad: ${r.marca_compatible || 'N/A'}</small><br>
             <small>Venta: <strong>$${r.precio_venta.toLocaleString('es-CO')}</strong> ${esAdmin ? `| Costo: $${r.precio_compra.toLocaleString('es-CO')}` : ''}</small><br>
+            ${esAdmin ? `<small style="color:#7c3aed; font-weight:600;">Costo total (${cantSegura} und): $${costoTotalFila.toLocaleString('es-CO')}</small><br>` : ''}
             <small class="${cantSegura <= r.stock_minimo ? 'stock-low' : ''}">Cantidad: ${cantSegura}</small><br>
             <small style="color:var(--muted);">Ingreso: ${fechaIngreso}</small>
           </div>

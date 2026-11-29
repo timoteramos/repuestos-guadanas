@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Repuestos Guadañas POS</title>
+  <title>Taller de Guadañas</title>
   <link rel="manifest" href="./manifest.json">
   <meta name="theme-color" content="#16a34a">
   <link rel="stylesheet" href="./css/styles.css">
@@ -15,7 +15,7 @@
   <!-- PANTALLA DE LOGIN Y CREACIÓN DE CUENTA NUEVA -->
   <div id="view-login" class="container" style="margin-top: 32px;">
     <div id="box-login" class="card">
-      <h2 style="margin-top:0;">Repuestos Guadañas</h2>
+      <h2 style="margin-top:0;">Taller de Guadañas</h2>
       <p style="color:var(--muted); font-size:14px;">Inicia sesión con tu cuenta para gestionar tu inventario y ventas en línea o sin internet.</p>
       <form onsubmit="iniciarSesion(event)">
         <input type="email" id="login-email" placeholder="Correo electrónico" required>
@@ -35,7 +35,7 @@
       <h2 style="margin-top:0;">Crear Cuenta Nueva</h2>
       <p style="color:var(--muted); font-size:13px;">Tu cuenta tendrá su propio inventario, ventas y gastos totalmente independientes y privados.</p>
       <form onsubmit="registrarCuentaNueva(event)">
-        <input type="text" id="reg-nombre" placeholder="Tu nombre o nombre del local" required>
+        <input type="text" id="reg-nombre" placeholder="Tu nombre o nombre del taller" required>
         <input type="email" id="reg-email" placeholder="Correo electrónico (puede incluir números)" required>
         <div class="password-wrapper">
           <input type="password" id="reg-pass" placeholder="Crea una contraseña" required>
@@ -53,7 +53,7 @@
   <div id="app-shell" class="hidden">
     <header class="topbar">
       <div>
-        <strong style="display:block;">Guadañas POS</strong>
+        <strong style="display:block;">Taller de Guadañas</strong>
         <small id="user-info" style="color:#94a3b8;"></small>
       </div>
       <div style="display:flex; gap:8px; align-items:center;">
@@ -78,7 +78,7 @@
         <div class="welcome-banner">
           <h2 id="inicio-saludo" style="margin:0 0 6px 0; font-size:20px;">¡Bienvenido a tu sistema de gestión!</h2>
           <p style="margin:0; font-size:13.5px; color:#cbd5e1; line-height:1.45;">
-            Aquí tienes el resumen en tiempo real de tu negocio. Controla tus ventas diarias, revisa tus gastos, consulta tus ingresos netos y mantente al tanto de los repuestos próximos a agotarse.
+            Aquí tienes el resumen en tiempo real de tu taller. Controla el dinero cobrado hoy, tus gastos, tus ingresos netos, el valor total invertido en inventario y los repuestos por agotarse.
           </p>
         </div>
 
@@ -89,9 +89,9 @@
 
         <!-- TARJETAS DEL DÍA -->
         <div class="card kpi-card">
-          <small style="color:var(--muted); font-weight:600; text-transform:uppercase;">Total vendido hoy</small>
+          <small style="color:var(--muted); font-weight:600; text-transform:uppercase;">Dinero cobrado hoy (Ventas + Abonos)</small>
           <div id="inicio-total-hoy" style="font-size:26px; font-weight:800; color:var(--primary); margin-top:4px;">$0</div>
-          <small id="inicio-cantidad-ventas-hoy" style="color:var(--muted);">0 ventas registradas hoy</small>
+          <small id="inicio-cantidad-ventas-hoy" style="color:var(--muted);">0 ingresos registrados hoy</small>
         </div>
 
         <div class="card" style="border-left: 5px solid var(--danger);">
@@ -101,9 +101,9 @@
         </div>
 
         <div class="card" style="border-left: 5px solid #0284c7;">
-          <small style="color:var(--muted); font-weight:600; text-transform:uppercase;">Ingresos netos de hoy (Ventas - Gastos)</small>
+          <small style="color:var(--muted); font-weight:600; text-transform:uppercase;">Ingresos netos de hoy (Cobrado - Gastos)</small>
           <div id="inicio-ingresos-hoy" style="font-size:26px; font-weight:800; color:#0284c7; margin-top:4px;">$0</div>
-          <small style="color:var(--muted);">Ganancia neta del día actual</small>
+          <small style="color:var(--muted);">Ganancia neta real del día actual</small>
 
           <button type="button" id="btn-toggle-ingresos" style="margin-top:12px; margin-bottom:0; background:#0284c7;" onclick="toggleTablaIngresos()">
             Ingresos
@@ -114,9 +114,16 @@
           </div>
         </div>
 
+        <!-- TARJETA DE COSTO TOTAL DEL INVENTARIO -->
+        <div class="card admin-only" style="border-left: 5px solid #7c3aed;">
+          <small style="color:var(--muted); font-weight:600; text-transform:uppercase;">Costo total del inventario actual</small>
+          <div id="inicio-costo-inventario" style="font-size:24px; font-weight:800; color:#7c3aed; margin-top:4px;">$0</div>
+          <small id="inicio-unidades-inventario" style="color:var(--muted);">0 unidades en bodega</small>
+        </div>
+
         <div class="card">
-          <h3 style="margin-top:0; margin-bottom:4px;">Ventas de la Semana (Últimos 7 días)</h3>
-          <small style="color:var(--muted);">Comparativo diario de ingresos en pesos</small>
+          <h3 style="margin-top:0; margin-bottom:4px;">Ingresos Netos de la Semana (Últimos 7 días)</h3>
+          <small style="color:var(--muted);">Dinero cobrado menos gastos por día (sin contar fiados no pagados)</small>
           <div id="inicio-grafica-semana" class="chart-bars"></div>
         </div>
 
@@ -145,6 +152,28 @@
             <button type="button" class="small secondary" onclick="limpiarFiltroFechaVentas()">Ver todas</button>
           </div>
 
+          <!-- MODAL / CAJA DE COBRO TOTAL O PARCIAL DE PAGOS PENDIENTES -->
+          <div id="box-cobro-pendiente" class="card hidden" style="border: 2px solid var(--primary); background:#f0fdf4; margin-bottom:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+              <strong style="color:#0f172a;">Cobrar Deuda Pendiente</strong>
+              <button type="button" class="small secondary" onclick="cerrarBoxCobroPendiente()">Cerrar</button>
+            </div>
+            <p id="cobro-cliente-info" style="font-size:13.5px; margin:0 0 10px 0; color:#1e293b;"></p>
+
+            <label class="field-label">¿Cómo desea pagar el cliente?</label>
+            <select id="cobro-tipo" onchange="actualizarVistaTipoCobro()">
+              <option value="total">Pagar todo de una vez</option>
+              <option value="parcial">Pagar una parte (Abono)</option>
+            </select>
+
+            <div id="box-cobro-parcial" class="hidden">
+              <label class="field-label" for="cobro-monto-abono">Valor a pagar (Abono $ COP)</label>
+              <input type="number" id="cobro-monto-abono" min="100" step="100" placeholder="Escribe cuánto va a abonar">
+            </div>
+
+            <button type="button" style="margin-bottom:0;" onclick="confirmarCobroPendiente()">Confirmar Pago</button>
+          </div>
+
           <div id="contenedor-tabla-ventas" class="table-responsive"></div>
         </div>
       </section>
@@ -159,6 +188,17 @@
 
         <div class="card">
           <h3 style="margin-top:0;">Carrito Actual</h3>
+
+          <!-- OPCIÓN PARA AGREGAR MANO DE OBRA DEL MECÁNICO -->
+          <div style="background:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:10px; margin-bottom:12px;">
+            <strong style="display:block; font-size:13px; color:#334155; margin-bottom:6px;">+ Mano de Obra del Mecánico</strong>
+            <input type="text" id="mo-descripcion" placeholder="Descripción del trabajo (ej. Mantenimiento y carburación)" style="margin-bottom:6px;">
+            <div style="display:flex; gap:8px;">
+              <input type="number" id="mo-precio" min="100" step="100" placeholder="Valor mano de obra ($)" style="margin-bottom:0; flex:1;">
+              <button type="button" class="secondary" style="width:auto; margin-bottom:0; padding:0 14px;" onclick="agregarManoDeObraAlCarrito()">Agregar</button>
+            </div>
+          </div>
+
           <div id="carrito-lista"><p style="color:var(--muted);">Carrito vacío</p></div>
           <hr>
           <div style="display:flex; justify-content:space-between; font-size:18px; margin-bottom:10px;">
@@ -234,12 +274,12 @@
       <!-- PESTAÑA 4: GASTOS DEL LOCAL -->
       <section id="tab-gastos" class="tab-content hidden">
         <div class="card">
-          <h3 style="margin-top:0;">Registrar Gasto del Local</h3>
+          <h3 style="margin-top:0;">Registrar Gasto del Taller</h3>
           <form id="form-gasto" onsubmit="guardarGasto(event)">
             <select id="gasto-categoria" required>
               <option value="Empleados">Empleados / Nómina</option>
               <option value="Servicios">Servicios (Luz, Agua, Internet)</option>
-              <option value="Compras Local">Compras para el Local</option>
+              <option value="Compras Local">Compras para el Taller</option>
               <option value="Otros">Otros Gastos</option>
             </select>
             <input type="text" id="gasto-descripcion" placeholder="Descripción (ej. Recibo luz / Pago turno empleado)" required>

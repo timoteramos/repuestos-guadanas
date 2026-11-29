@@ -1,106 +1,338 @@
+from fastapi import FastAPI, Depends, HTTPException, Header
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field, field_validator
+from typing import List, Optional, Any
+from datetime import datetime, timezone, timedelta
+from sqlalchemy import (
+    create_engine,
+    Column,
+    String,
+    Integer,
+    Float,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    JSON,
+    text,
+    inspect,
+)
+from sqlalchemy.orm import sessionmaker, declarative_base, Session
+import os
 import re
 import uuid
-from datetime import datetime, timezone
-from typing import List, Optional, Any
-from fastapi import FastAPI, Depends, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
-from sqlalchemy import text, func
-from sqlalchemy.orm import Session
+import jwt
+from passlib.context import CryptContext
 
-from database import get_db, engine
-from models import Base, Usuario, Repuesto, Venta, DetalleVenta, AuditoriaLog, Gasto
-from auth import hash_password, verify_password, create_access_token, get_current_user, require_admin
+DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./guadanas.db")
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
+
+SECRET_KEY = os.getenv("SECRET_KEY", "cambia-esta-clave-secreta-en-render-2026")
+ALGORITHM = "HS256"
+
+connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
+engine = create_engine(DATABASE_URL, connect_args=connect_args, pool_pre_ping=True)
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+Base = declarative_base()
+
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+
+# --- MODELOS DE BASE DE DATOS ---
+class Negocio(Base):
+    __tablename__ = "negocios"
+    id = Column(String, primary_key=True, index=True)
+    nombre = Column(String, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class Usuario(Base):
+    __tablename__ = "usuarios"
+    id = Column(String, primary_key=True, index=True)
+    negocio_id = Column(String, nullable=False, index=True)
+    negocio_propio_id = Column(String, nullable=True)
+    rol_propio = Column(String, default="ADMIN")
+    invitacion_negocio_id = Column(String, nullable=True)
+    invitacion_rol = Column(String, nullable=True)
+    invitacion_remitente = Column(String, nullable=True)
+    nombre = Column(String, nullable=False)
+    email = Column(String, unique=True, index=True, nullable=False)
+    password_hash = Column(String, nullable=False)
+    rol = Column(String, default="VENDEDOR")  # ADMIN o VENDEDOR
+    activo = Column(Boolean, default=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class Repuesto(Base):
+    __tablename__ = "repuestos"
+    id = Column(String, primary_key=True, index=True)
+    negocio_id = Column(String, nullable=False, index=True)
+    codigo = Column(String, index=True, nullable=False)
+    nombre = Column(String, nullable=False)
+    marca_compatible = Column(String, default="")
+    categoria = Column(String, default="General")
+    foto = Column(String, nullable=True)
+    precio_compra = Column(Float, default=0.0)
+    precio_venta = Column(Float, nullable=False)
+    stock_actual = Column(Integer, default=0)
+    stock_minimo = Column(Integer, default=3)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_by = Column(String, nullable=True)
+    deleted_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class Venta(Base):
+    __tablename__ = "ventas"
+    id = Column(String, primary_key=True, index=True)
+    negocio_id = Column(String, nullable=False, index=True)
+    usuario_id = Column(String, ForeignKey("usuarios.id"), nullable=False)
+    cliente_nombre = Column(String, default="Mostrador")
+    metodo_pago = Column(String, default="Efectivo")
+    total = Column(Float, nullable=False)
+    estado = Column(String, default="COMPLETADA")
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class DetalleVenta(Base):
+    __tablename__ = "detalle_ventas"
+    id = Column(String, primary_key=True, index=True)
+    venta_id = Column(String, ForeignKey("ventas.id"), nullable=False)
+    repuesto_id = Column(String, ForeignKey("repuestos.id"), nullable=False)
+    cantidad = Column(Integer, nullable=False)
+    precio_unitario = Column(Float, nullable=False)
+    subtotal = Column(Float, nullable=False)
+
+
+class Gasto(Base):
+    __tablename__ = "gastos"
+    id = Column(String, primary_key=True, index=True)
+    negocio_id = Column(String, nullable=False, index=True)
+    usuario_id = Column(String, ForeignKey("usuarios.id"), nullable=False)
+    categoria = Column(String, nullable=False)
+    descripcion = Column(String, nullable=False)
+    monto = Column(Float, nullable=False)
+    metodo_pago = Column(String, default="Efectivo")
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class AuditoriaLog(Base):
+    __tablename__ = "auditoria_logs"
+    id = Column(String, primary_key=True, index=True)
+    negocio_id = Column(String, nullable=False, index=True)
+    usuario_id = Column(String, ForeignKey("usuarios.id"), nullable=False)
+    tabla_afectada = Column(String, nullable=False)
+    registro_id = Column(String, nullable=False)
+    accion = Column(String, nullable=False)
+    detalle_anterior = Column(JSON, nullable=True)
+    detalle_nuevo = Column(JSON, nullable=True)
+    fecha_hora = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
 
 Base.metadata.create_all(bind=engine)
 
-with engine.begin() as conn:
-    conn.execute(text("ALTER TABLE repuestos ADD COLUMN IF NOT EXISTS foto TEXT"))
-    conn.execute(text("ALTER TABLE repuestos ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ"))
-    for tabla in ["usuarios", "repuestos", "ventas", "gastos", "auditoria_logs"]:
-        conn.execute(text(f"ALTER TABLE {tabla} ADD COLUMN IF NOT EXISTS negocio_id UUID"))
-    conn.execute(text("ALTER TABLE repuestos DROP CONSTRAINT IF EXISTS repuestos_codigo_key"))
 
-    # Columnas para preservar negocio propio e invitaciones con aprobación
-    conn.execute(text("ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS propio_negocio_id UUID"))
-    conn.execute(text("ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS rol_propio VARCHAR(20) DEFAULT 'ADMIN'"))
-    conn.execute(text("ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS invitacion_negocio_id UUID"))
-    conn.execute(text("ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS invitacion_rol VARCHAR(20)"))
-    conn.execute(text("ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS invitacion_remitente VARCHAR(150)"))
+def migrar_esquema_multi_tenant():
+    inspector = inspect(engine)
+    tablas = inspector.get_table_names()
 
-    conn.execute(text("UPDATE usuarios SET propio_negocio_id = negocio_id WHERE propio_negocio_id IS NULL AND negocio_id IS NOT NULL"))
+    with engine.begin() as conn:
+        if "usuarios" in tablas:
+            cols_u = {c["name"] for c in inspector.get_columns("usuarios")}
+            if "negocio_id" not in cols_u:
+                conn.execute(text("ALTER TABLE usuarios ADD COLUMN negocio_id VARCHAR DEFAULT 'negocio-default'"))
+            if "negocio_propio_id" not in cols_u:
+                conn.execute(text("ALTER TABLE usuarios ADD COLUMN negocio_propio_id VARCHAR"))
+            if "rol_propio" not in cols_u:
+                conn.execute(text("ALTER TABLE usuarios ADD COLUMN rol_propio VARCHAR DEFAULT 'ADMIN'"))
+            if "invitacion_negocio_id" not in cols_u:
+                conn.execute(text("ALTER TABLE usuarios ADD COLUMN invitacion_negocio_id VARCHAR"))
+            if "invitacion_rol" not in cols_u:
+                conn.execute(text("ALTER TABLE usuarios ADD COLUMN invitacion_rol VARCHAR"))
+            if "invitacion_remitente" not in cols_u:
+                conn.execute(text("ALTER TABLE usuarios ADD COLUMN invitacion_remitente VARCHAR"))
 
-    primer_admin = conn.execute(text("SELECT id, negocio_id FROM usuarios ORDER BY updated_at ASC LIMIT 1")).fetchone()
-    if primer_admin:
-        neg_id = primer_admin.negocio_id or primer_admin.id
-        for tabla in ["usuarios", "repuestos", "ventas", "gastos", "auditoria_logs"]:
-            conn.execute(text(f"UPDATE {tabla} SET negocio_id = :neg WHERE negocio_id IS NULL"), {"neg": neg_id})
-        conn.execute(text("UPDATE usuarios SET propio_negocio_id = :neg WHERE propio_negocio_id IS NULL"), {"neg": neg_id})
+        if "repuestos" in tablas:
+            cols_r = {c["name"] for c in inspector.get_columns("repuestos")}
+            if "negocio_id" not in cols_r:
+                conn.execute(text("ALTER TABLE repuestos ADD COLUMN negocio_id VARCHAR DEFAULT 'negocio-default'"))
+            if "foto" not in cols_r:
+                conn.execute(text("ALTER TABLE repuestos ADD COLUMN foto VARCHAR"))
+            if "created_at" not in cols_r:
+                conn.execute(text("ALTER TABLE repuestos ADD COLUMN created_at TIMESTAMP WITH TIME ZONE"))
 
-app = FastAPI(title="API Repuestos de Guadañas Offline-First")
+        if "ventas" in tablas:
+            cols_v = {c["name"] for c in inspector.get_columns("ventas")}
+            if "negocio_id" not in cols_v:
+                conn.execute(text("ALTER TABLE ventas ADD COLUMN negocio_id VARCHAR DEFAULT 'negocio-default'"))
+
+        if "gastos" in tablas:
+            cols_g = {c["name"] for c in inspector.get_columns("gastos")}
+            if "negocio_id" not in cols_g:
+                conn.execute(text("ALTER TABLE gastos ADD COLUMN negocio_id VARCHAR DEFAULT 'negocio-default'"))
+
+        if "auditoria_logs" in tablas:
+            cols_a = {c["name"] for c in inspector.get_columns("auditoria_logs")}
+            if "negocio_id" not in cols_a:
+                conn.execute(text("ALTER TABLE auditoria_logs ADD COLUMN negocio_id VARCHAR DEFAULT 'negocio-default'"))
+
+    db = SessionLocal()
+    try:
+        for u in db.query(Usuario).all():
+            if not u.negocio_id or u.negocio_id == "negocio-default":
+                nuevo_neg = str(uuid.uuid4())
+                db.add(Negocio(id=nuevo_neg, nombre=f"Taller de {u.nombre}"))
+                u.negocio_id = nuevo_neg
+            if not u.negocio_propio_id:
+                u.negocio_propio_id = u.negocio_id
+                u.rol_propio = u.rol or "ADMIN"
+        db.commit()
+    finally:
+        db.close()
+
+
+migrar_esquema_multi_tenant()
+
+app = FastAPI(title="Taller de Guadañas API", version="4.1.0")
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# --- ESQUEMAS DE DATOS ---
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def validar_password_segura(password: str):
+    if not password or not re.search(r"[A-Za-zÁÉÍÓÚáéíóúÑñ]", password) or not re.search(r"[0-9]", password):
+        raise HTTPException(
+            status_code=400,
+            detail="Error en contraseña: debe tener números y mínimo una letra."
+        )
+
+
+def crear_token(usuario: Usuario) -> str:
+    payload = {
+        "sub": usuario.id,
+        "negocio_id": usuario.negocio_id,
+        "email": usuario.email,
+        "rol": usuario.rol,
+        "nombre": usuario.nombre,
+        "exp": datetime.now(timezone.utc) + timedelta(days=30),
+    }
+    return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+
+
+def serializar_sesion_usuario(usuario: Usuario) -> dict:
+    invitacion = None
+    if usuario.invitacion_negocio_id:
+        invitacion = {
+            "negocio_id": usuario.invitacion_negocio_id,
+            "rol": usuario.invitacion_rol or "VENDEDOR",
+            "remitente": usuario.invitacion_remitente or "Administrador"
+        }
+
+    en_equipo_invitado = bool(
+        usuario.negocio_propio_id and usuario.negocio_id != usuario.negocio_propio_id
+    )
+
+    return {
+        "id": usuario.id,
+        "negocio_id": usuario.negocio_id,
+        "nombre": usuario.nombre,
+        "email": usuario.email,
+        "rol": usuario.rol,
+        "en_equipo_invitado": en_equipo_invitado,
+        "invitacion_pendiente": invitacion
+    }
+
+
+def get_current_user(authorization: Optional[str] = Header(None), db: Session = Depends(get_db)) -> Usuario:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Token no proporcionado")
+    token = authorization.split(" ")[1]
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        user_id = payload.get("sub")
+        user = db.query(Usuario).filter(Usuario.id == user_id, Usuario.activo == True).first()
+        if not user:
+            raise HTTPException(status_code=401, detail="Usuario no válido o cuenta eliminada")
+        return user
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail="Token expirado o inválido")
+
+
+# --- ESQUEMAS PYDANTIC ---
 class LoginRequest(BaseModel):
     email: str
     password: str
+
 
 class RegistroPublicoRequest(BaseModel):
     nombre: str
     email: str
     password: str
 
-class CrearUsuarioRequest(BaseModel):
+
+class CrearUsuarioEquipoRequest(BaseModel):
     nombre: Optional[str] = ""
     email: str
     password: Optional[str] = ""
-    rol: str
+    rol: str = Field(default="VENDEDOR", pattern="^(ADMIN|VENDEDOR)$")
+
 
 class RepuestoSync(BaseModel):
-    id: uuid.UUID
+    id: str
     codigo: str
     nombre: str
-    marca_compatible: Optional[str] = ""
-    categoria: Optional[str] = "General"
+    marca_compatible: str = ""
+    categoria: str = "General"
     foto: Optional[str] = None
-    precio_compra: float
+    precio_compra: float = 0.0
     precio_venta: float
     stock_actual: int
     stock_minimo: int = 3
     created_at: Optional[datetime] = None
     updated_at: datetime
-    updated_by: Optional[uuid.UUID] = None
+    updated_by: Optional[str] = None
     deleted_at: Optional[datetime] = None
 
+
 class DetalleVentaSync(BaseModel):
-    id: uuid.UUID
-    venta_id: uuid.UUID
-    repuesto_id: uuid.UUID
+    id: str
+    venta_id: str
+    repuesto_id: str
     cantidad: int
     precio_unitario: float
     subtotal: float
 
+
 class VentaSync(BaseModel):
-    id: uuid.UUID
-    usuario_id: uuid.UUID
+    id: str
+    usuario_id: str
     cliente_nombre: str = "Mostrador"
-    metodo_pago: str
+    metodo_pago: str = "Efectivo"
     total: float
     estado: str = "COMPLETADA"
     created_at: datetime
     updated_at: datetime
     detalles: List[DetalleVentaSync] = []
 
+
 class GastoSync(BaseModel):
-    id: uuid.UUID
-    usuario_id: uuid.UUID
+    id: str
+    usuario_id: str
     categoria: str
     descripcion: str
     monto: float
@@ -108,518 +340,494 @@ class GastoSync(BaseModel):
     created_at: datetime
     updated_at: datetime
 
+
 class AuditoriaSync(BaseModel):
-    id: uuid.UUID
-    usuario_id: uuid.UUID
+    id: str
+    usuario_id: str
     tabla_afectada: str
-    registro_id: uuid.UUID
+    registro_id: str
     accion: str
     detalle_anterior: Optional[Any] = None
     detalle_nuevo: Optional[Any] = None
     fecha_hora: datetime
 
+
 class PushPayload(BaseModel):
     repuestos: List[RepuestoSync] = []
-    eliminados: List[uuid.UUID] = []
+    eliminados: List[str] = []
     ventas: List[VentaSync] = []
     gastos: List[GastoSync] = []
     auditoria: List[AuditoriaSync] = []
 
-def obtener_negocio_id(user: Usuario, db: Session) -> uuid.UUID:
-    if not user.negocio_id:
-        user.negocio_id = uuid.uuid4()
-        db.commit()
-    db.execute(
-        text("UPDATE usuarios SET propio_negocio_id = :neg WHERE id = :uid AND propio_negocio_id IS NULL"),
-        {"neg": user.negocio_id, "uid": user.id}
-    )
-    db.commit()
-    return user.negocio_id
 
-def obtener_estado_equipo_usuario(user_id: uuid.UUID, db: Session) -> dict:
-    row = db.execute(
-        text("""
-            SELECT negocio_id, propio_negocio_id, rol_propio,
-                   invitacion_negocio_id, invitacion_rol, invitacion_remitente
-            FROM usuarios WHERE id = :uid
-        """),
-        {"uid": user_id}
-    ).fetchone()
-    if not row:
-        return {}
-    propio = row.propio_negocio_id or row.negocio_id
-    en_equipo_invitado = bool(propio and row.negocio_id and str(propio) != str(row.negocio_id))
-    invitacion_pendiente = None
-    if row.invitacion_negocio_id:
-        invitacion_pendiente = {
-            "negocio_id": str(row.invitacion_negocio_id),
-            "rol": row.invitacion_rol or "VENDEDOR",
-            "remitente": row.invitacion_remitente or "Un Administrador"
-        }
-    return {
-        "propio_negocio_id": str(propio) if propio else None,
-        "en_equipo_invitado": en_equipo_invitado,
-        "invitacion_pendiente": invitacion_pendiente
-    }
-
-def normalizar_email(email: str) -> str:
-    return email.strip().lower()
-
-def validar_password_segura(password: str):
-    if not re.search(r"[A-Za-zÁÉÍÓÚáéíóúÑñ]", password) or not re.search(r"[0-9]", password):
-        raise HTTPException(
-            status_code=400,
-            detail="La contraseña debe tener números y mínimo una letra."
-        )
-
-def construir_respuesta_sesion(user: Usuario, db: Session) -> dict:
-    negocio_id = obtener_negocio_id(user, db)
-    estado_eq = obtener_estado_equipo_usuario(user.id, db)
-    token = create_access_token({"sub": str(user.id), "rol": user.rol})
-    return {
-        "access_token": token,
-        "usuario": {
-            "id": str(user.id),
-            "negocio_id": str(negocio_id),
-            "nombre": user.nombre,
-            "email": user.email,
-            "rol": user.rol,
-            "en_equipo_invitado": estado_eq.get("en_equipo_invitado", False),
-            "invitacion_pendiente": estado_eq.get("invitacion_pendiente")
-        }
-    }
-
-# --- HEALTHCHECK PARA DESPERTAR SERVIDOR ---
+# --- ENDPOINTS ---
 @app.get("/health")
-def health():
-    return {"status": "ok"}
+def health_check():
+    return {"status": "ok", "time": datetime.now(timezone.utc).isoformat()}
 
-# --- ENDPOINTS DE AUTENTICACIÓN Y EQUIPO ---
 
 @app.post("/auth/register")
-def registrar_cuenta_nueva(data: RegistroPublicoRequest, db: Session = Depends(get_db)):
-    email_limpio = normalizar_email(data.email)
-    if not data.nombre.strip():
-        raise HTTPException(status_code=400, detail="Debes escribir tu nombre o el nombre del local.")
-    if "@" not in email_limpio or "." not in email_limpio.split("@")[-1]:
-        raise HTTPException(status_code=400, detail="Ingresa un correo electrónico válido (ej. usuario1@correo.com).")
-    validar_password_segura(data.password)
+def registrar_cuenta_administrador(req: RegistroPublicoRequest, db: Session = Depends(get_db)):
+    email_limpio = req.email.strip().lower()
+    if not email_limpio or "@" not in email_limpio:
+        raise HTTPException(status_code=400, detail="Ingresa un correo electrónico válido.")
 
-    existe = db.query(Usuario).filter(func.lower(func.trim(Usuario.email)) == email_limpio).first()
-    if existe:
-        raise HTTPException(status_code=400, detail=f"El correo '{email_limpio}' ya está registrado. Inicia sesión o usa otro correo.")
+    validar_password_segura(req.password)
 
-    nuevo_id = uuid.uuid4()
-    negocio_id = uuid.uuid4()
-    nuevo = Usuario(
-        id=nuevo_id,
+    if db.query(Usuario).filter(Usuario.email == email_limpio).first():
+        raise HTTPException(status_code=400, detail="Este correo electrónico ya está registrado. Inicia sesión o usa otro correo.")
+
+    negocio_id = str(uuid.uuid4())
+    nombre_limpio = req.nombre.strip() or "Administrador"
+    nuevo_negocio = Negocio(id=negocio_id, nombre=f"Taller de {nombre_limpio}")
+    db.add(nuevo_negocio)
+
+    nuevo_usuario = Usuario(
+        id=str(uuid.uuid4()),
         negocio_id=negocio_id,
-        nombre=data.nombre.strip(),
+        negocio_propio_id=negocio_id,
+        rol_propio="ADMIN",
+        nombre=nombre_limpio,
         email=email_limpio,
-        password_hash=hash_password(data.password),
+        password_hash=pwd_context.hash(req.password),
         rol="ADMIN",
         activo=True,
-        updated_at=datetime.now(timezone.utc)
     )
-    db.add(nuevo)
+    db.add(nuevo_usuario)
     db.commit()
+    db.refresh(nuevo_usuario)
 
-    db.execute(
-        text("UPDATE usuarios SET propio_negocio_id = :neg, rol_propio = 'ADMIN' WHERE id = :uid"),
-        {"neg": negocio_id, "uid": nuevo_id}
-    )
-    db.commit()
-    return construir_respuesta_sesion(nuevo, db)
-
-@app.post("/auth/login")
-def login(data: LoginRequest, db: Session = Depends(get_db)):
-    email_limpio = normalizar_email(data.email)
-    user = db.query(Usuario).filter(func.lower(func.trim(Usuario.email)) == email_limpio).first()
-    if not user or not verify_password(data.password, user.password_hash):
-        raise HTTPException(status_code=401, detail="Correo o contraseña incorrectos")
-    if not user.activo:
-        raise HTTPException(status_code=403, detail="Usuario desactivado")
-
-    return construir_respuesta_sesion(user, db)
-
-@app.post("/usuarios", dependencies=[Depends(require_admin)])
-def invitar_o_crear_usuario(data: CrearUsuarioRequest, current_user: Usuario = Depends(get_current_user), db: Session = Depends(get_db)):
-    email_limpio = normalizar_email(data.email)
-    if data.rol not in ["ADMIN", "VENDEDOR"]:
-        raise HTTPException(status_code=400, detail="El rol seleccionado debe ser Administrador o Vendedor.")
-    if "@" not in email_limpio or "." not in email_limpio.split("@")[-1]:
-        raise HTTPException(status_code=400, detail="Ingresa un correo electrónico válido (ej. empleado2@correo.com).")
-
-    negocio_id = obtener_negocio_id(current_user, db)
-    existente = db.query(Usuario).filter(func.lower(func.trim(Usuario.email)) == email_limpio).first()
-
-    # Caso 1: La cuenta ya existe -> enviar invitación que requiere permiso del usuario
-    if existente:
-        if str(existente.negocio_id) == str(negocio_id):
-            raise HTTPException(status_code=400, detail=f"'{existente.nombre}' ya forma parte de tu equipo.")
-
-        db.execute(
-            text("""
-                UPDATE usuarios
-                SET invitacion_negocio_id = :neg,
-                    invitacion_rol = :rol,
-                    invitacion_remitente = :rem
-                WHERE id = :uid
-            """),
-            {
-                "neg": negocio_id,
-                "rol": data.rol,
-                "rem": f"{current_user.nombre} ({current_user.email})",
-                "uid": existente.id
-            }
-        )
-        db.commit()
-        return {
-            "mensaje": f"Invitación enviada a {existente.nombre} ({email_limpio}). Cuando inicie sesión o sincronice podrá aceptar o rechazar unirse a tu equipo."
-        }
-
-    # Caso 2: Cuenta nueva creada desde el equipo -> conserva su propio espacio privado y recibe invitación pendiente
-    if not data.nombre or not data.nombre.strip():
-        raise HTTPException(status_code=400, detail="Para crear una cuenta nueva debes escribir su nombre.")
-    if not data.password:
-        raise HTTPException(status_code=400, detail="Para crear una cuenta nueva debes asignar una contraseña.")
-    validar_password_segura(data.password)
-
-    nuevo_id = uuid.uuid4()
-    espacio_propio = uuid.uuid4()
-    nuevo = Usuario(
-        id=nuevo_id,
-        negocio_id=espacio_propio,
-        nombre=data.nombre.strip(),
-        email=email_limpio,
-        password_hash=hash_password(data.password),
-        rol="ADMIN",
-        activo=True,
-        updated_at=datetime.now(timezone.utc)
-    )
-    db.add(nuevo)
-    db.commit()
-
-    db.execute(
-        text("""
-            UPDATE usuarios
-            SET propio_negocio_id = :propio,
-                rol_propio = 'ADMIN',
-                invitacion_negocio_id = :neg,
-                invitacion_rol = :rol,
-                invitacion_remitente = :rem
-            WHERE id = :uid
-        """),
-        {
-            "propio": espacio_propio,
-            "neg": negocio_id,
-            "rol": data.rol,
-            "rem": f"{current_user.nombre} ({current_user.email})",
-            "uid": nuevo_id
-        }
-    )
-    db.commit()
+    token = crear_token(nuevo_usuario)
     return {
-        "mensaje": f"Cuenta creada para {nuevo.nombre} ({email_limpio}) con invitación pendiente. Al entrar le pedirá permiso para unirse a tu equipo.",
-        "id": str(nuevo.id)
+        "access_token": token,
+        "usuario": serializar_sesion_usuario(nuevo_usuario),
     }
 
-@app.post("/equipo/responder-invitacion")
-def responder_invitacion(aceptar: bool, current_user: Usuario = Depends(get_current_user), db: Session = Depends(get_db)):
-    row = db.execute(
-        text("SELECT invitacion_negocio_id, invitacion_rol, propio_negocio_id, negocio_id FROM usuarios WHERE id = :uid"),
-        {"uid": current_user.id}
-    ).fetchone()
 
-    if not row or not row.invitacion_negocio_id:
+@app.post("/auth/login")
+def login(req: LoginRequest, db: Session = Depends(get_db)):
+    email_limpio = req.email.strip().lower()
+    user = db.query(Usuario).filter(Usuario.email == email_limpio, Usuario.activo == True).first()
+    if not user or not pwd_context.verify(req.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="Correo o contraseña incorrectos")
+
+    token = crear_token(user)
+    return {
+        "access_token": token,
+        "usuario": serializar_sesion_usuario(user),
+    }
+
+
+@app.delete("/auth/eliminar-cuenta")
+@app.post("/auth/eliminar-cuenta")
+def eliminar_mi_cuenta(current_user: Usuario = Depends(get_current_user), db: Session = Depends(get_db)):
+    usuario_db = db.query(Usuario).filter(Usuario.id == current_user.id).first()
+    if not usuario_db:
+        raise HTTPException(status_code=404, detail="Cuenta no encontrada.")
+
+    negocio_id_actual = usuario_db.negocio_id
+    negocio_propio_id = usuario_db.negocio_propio_id
+
+    otros_admins = db.query(Usuario).filter(
+        Usuario.negocio_id == negocio_id_actual,
+        Usuario.id != usuario_db.id,
+        Usuario.rol == "ADMIN",
+        Usuario.activo == True
+    ).count()
+
+    otros_usuarios_negocio = db.query(Usuario).filter(
+        Usuario.negocio_id == negocio_id_actual,
+        Usuario.id != usuario_db.id,
+        Usuario.activo == True
+    ).count()
+
+    if otros_admins > 0 or otros_usuarios_negocio > 0:
+        db.query(AuditoriaLog).filter(AuditoriaLog.usuario_id == usuario_db.id).delete()
+        db.query(Gasto).filter(Gasto.usuario_id == usuario_db.id).delete()
+
+        ventas_usuario = db.query(Venta.id).filter(Venta.usuario_id == usuario_db.id).all()
+        ids_ventas_u = [v[0] for v in ventas_usuario]
+        if ids_ventas_u:
+            db.query(DetalleVenta).filter(DetalleVenta.venta_id.in_(ids_ventas_u)).delete(synchronize_session=False)
+            db.query(Venta).filter(Venta.id.in_(ids_ventas_u)).delete(synchronize_session=False)
+
+        db.delete(usuario_db)
+        db.commit()
+        return {
+            "mensaje": "Tu cuenta fue eliminada. Los demás administradores y datos del equipo se conservan intactos."
+        }
+
+    for neg_id in {negocio_id_actual, negocio_propio_id}:
+        if not neg_id:
+            continue
+        ventas_neg = db.query(Venta.id).filter(Venta.negocio_id == neg_id).all()
+        ids_v = [v[0] for v in ventas_neg]
+        if ids_v:
+            db.query(DetalleVenta).filter(DetalleVenta.venta_id.in_(ids_v)).delete(synchronize_session=False)
+            db.query(Venta).filter(Venta.negocio_id == neg_id).delete(synchronize_session=False)
+
+        db.query(Gasto).filter(Gasto.negocio_id == neg_id).delete(synchronize_session=False)
+        db.query(AuditoriaLog).filter(AuditoriaLog.negocio_id == neg_id).delete(synchronize_session=False)
+        db.query(Repuesto).filter(Repuesto.negocio_id == neg_id).delete(synchronize_session=False)
+        db.query(Negocio).filter(Negocio.id == neg_id).delete(synchronize_session=False)
+
+    db.delete(usuario_db)
+    db.commit()
+    return {"mensaje": "Tu cuenta y toda tu información privada han sido eliminadas por completo."}
+
+
+@app.post("/usuarios")
+def invitar_o_crear_usuario(
+    req: CrearUsuarioEquipoRequest,
+    current_user: Usuario = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if current_user.rol != "ADMIN":
+        raise HTTPException(status_code=403, detail="Solo el Administrador puede invitar o gestionar equipo.")
+
+    email_limpio = req.email.strip().lower()
+    if not email_limpio or "@" not in email_limpio:
+        raise HTTPException(status_code=400, detail="Ingresa un correo electrónico válido.")
+
+    if email_limpio == current_user.email.lower():
+        raise HTTPException(status_code=400, detail="No puedes enviarte una invitación a ti mismo.")
+
+    existente = db.query(Usuario).filter(Usuario.email == email_limpio).first()
+
+    if existente:
+        if existente.negocio_id == current_user.negocio_id and existente.activo:
+            raise HTTPException(status_code=400, detail="Este usuario ya forma parte activa de tu equipo.")
+
+        existente.invitacion_negocio_id = current_user.negocio_id
+        existente.invitacion_rol = req.rol
+        existente.invitacion_remitente = current_user.nombre
+        existente.activo = True
+        db.commit()
+        return {
+            "mensaje": f"Invitación enviada a {existente.nombre} ({email_limpio}). Cuando entre a su cuenta podrá aceptar o rechazar unirse a tu equipo."
+        }
+
+    validar_password_segura(req.password or "")
+    nombre_limpio = (req.nombre or "").strip() or email_limpio.split("@")[0]
+
+    negocio_propio_id = str(uuid.uuid4())
+    db.add(Negocio(id=negocio_propio_id, nombre=f"Taller de {nombre_limpio}"))
+
+    nuevo = Usuario(
+        id=str(uuid.uuid4()),
+        negocio_id=negocio_propio_id,
+        negocio_propio_id=negocio_propio_id,
+        rol_propio="ADMIN",
+        invitacion_negocio_id=current_user.negocio_id,
+        invitacion_rol=req.rol,
+        invitacion_remitente=current_user.nombre,
+        nombre=nombre_limpio,
+        email=email_limpio,
+        password_hash=pwd_context.hash(req.password),
+        rol="ADMIN",
+        activo=True,
+    )
+    db.add(nuevo)
+    db.commit()
+    return {
+        "mensaje": f"Cuenta creada para {nombre_limpio} ({email_limpio}) con invitación pendiente para unirse a tu equipo como {req.rol}."
+    }
+
+
+@app.post("/equipo/responder-invitacion")
+def responder_invitacion(
+    aceptar: bool,
+    current_user: Usuario = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    usuario_db = db.query(Usuario).filter(Usuario.id == current_user.id).first()
+    if not usuario_db or not usuario_db.invitacion_negocio_id:
         raise HTTPException(status_code=400, detail="No tienes invitaciones pendientes en este momento.")
 
     if aceptar:
-        propio = row.propio_negocio_id or row.negocio_id
-        nuevo_rol = row.invitacion_rol or "VENDEDOR"
-        db.execute(
-            text("""
-                UPDATE usuarios
-                SET propio_negocio_id = :propio,
-                    negocio_id = :inv_neg,
-                    rol = :inv_rol,
-                    invitacion_negocio_id = NULL,
-                    invitacion_rol = NULL,
-                    invitacion_remitente = NULL,
-                    updated_at = :ahora
-                WHERE id = :uid
-            """),
-            {
-                "propio": propio,
-                "inv_neg": row.invitacion_negocio_id,
-                "inv_rol": nuevo_rol,
-                "ahora": datetime.now(timezone.utc),
-                "uid": current_user.id
-            }
-        )
+        if not usuario_db.negocio_propio_id:
+            usuario_db.negocio_propio_id = usuario_db.negocio_id
+            usuario_db.rol_propio = usuario_db.rol
+
+        usuario_db.negocio_id = usuario_db.invitacion_negocio_id
+        usuario_db.rol = usuario_db.invitacion_rol or "VENDEDOR"
+        usuario_db.invitacion_negocio_id = None
+        usuario_db.invitacion_rol = None
+        usuario_db.invitacion_remitente = None
         db.commit()
-        db.refresh(current_user)
-        sesion = construir_respuesta_sesion(current_user, db)
-        sesion["mensaje"] = "Te has unido al equipo. Tus datos personales anteriores siguen guardados de forma segura para cuando decidas salir."
-        return sesion
+        db.refresh(usuario_db)
+
+        token = crear_token(usuario_db)
+        return {
+            "mensaje": f"Te has unido al equipo como {usuario_db.rol}. Tus datos anteriores siguen guardados por si decides salir.",
+            "access_token": token,
+            "usuario": serializar_sesion_usuario(usuario_db),
+        }
     else:
-        db.execute(
-            text("""
-                UPDATE usuarios
-                SET invitacion_negocio_id = NULL,
-                    invitacion_rol = NULL,
-                    invitacion_remitente = NULL
-                WHERE id = :uid
-            """),
-            {"uid": current_user.id}
-        )
+        usuario_db.invitacion_negocio_id = None
+        usuario_db.invitacion_rol = None
+        usuario_db.invitacion_remitente = None
         db.commit()
-        db.refresh(current_user)
-        sesion = construir_respuesta_sesion(current_user, db)
-        sesion["mensaje"] = "Invitación rechazada. Sigues en tu cuenta personal."
-        return sesion
+        db.refresh(usuario_db)
+
+        token = crear_token(usuario_db)
+        return {
+            "mensaje": "Has rechazado la invitación. Sigues en tu cuenta privada.",
+            "access_token": token,
+            "usuario": serializar_sesion_usuario(usuario_db),
+        }
+
 
 @app.post("/equipo/salir")
-def salir_del_equipo(current_user: Usuario = Depends(get_current_user), db: Session = Depends(get_db)):
-    row = db.execute(
-        text("SELECT propio_negocio_id, negocio_id, rol_propio FROM usuarios WHERE id = :uid"),
-        {"uid": current_user.id}
-    ).fetchone()
+def salir_del_equipo(
+    current_user: Usuario = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    usuario_db = db.query(Usuario).filter(Usuario.id == current_user.id).first()
+    if not usuario_db:
+        raise HTTPException(status_code=404, detail="Usuario no encontrado.")
 
-    propio = row.propio_negocio_id if row else None
-    if not propio or str(propio) == str(row.negocio_id):
-        raise HTTPException(status_code=400, detail="Actualmente no estás dentro de un equipo invitado.")
+    if not usuario_db.negocio_propio_id or usuario_db.negocio_id == usuario_db.negocio_propio_id:
+        raise HTTPException(status_code=400, detail="Actualmente ya estás en tu propio espacio privado.")
 
-    rol_restaurado = (row.rol_propio if row and row.rol_propio in ["ADMIN", "VENDEDOR"] else "ADMIN")
-    db.execute(
-        text("""
-            UPDATE usuarios
-            SET negocio_id = :propio,
-                rol = :rol_propio,
-                updated_at = :ahora
-            WHERE id = :uid
-        """),
-        {
-            "propio": propio,
-            "rol_propio": rol_restaurado,
-            "ahora": datetime.now(timezone.utc),
-            "uid": current_user.id
-        }
-    )
+    usuario_db.negocio_id = usuario_db.negocio_propio_id
+    usuario_db.rol = usuario_db.rol_propio or "ADMIN"
     db.commit()
-    db.refresh(current_user)
-    sesion = construir_respuesta_sesion(current_user, db)
-    sesion["mensaje"] = "Saliste del equipo invitado. Se restauró tu cuenta personal con toda la información que tenías antes."
-    return sesion
+    db.refresh(usuario_db)
 
-def ejecutar_borrado_cuenta(current_user: Usuario, db: Session) -> dict:
-    negocio_id = obtener_negocio_id(current_user, db)
+    token = crear_token(usuario_db)
+    return {
+        "mensaje": "Has salido del equipo. Toda la información que tenías antes de entrar ha sido restaurada.",
+        "access_token": token,
+        "usuario": serializar_sesion_usuario(usuario_db),
+    }
 
-    otros_admins = db.query(Usuario).filter(
-        Usuario.negocio_id == negocio_id,
-        Usuario.rol == "ADMIN",
-        Usuario.id != current_user.id
-    ).all()
-
-    otros_usuarios = db.query(Usuario).filter(
-        Usuario.negocio_id == negocio_id,
-        Usuario.id != current_user.id
-    ).all()
-
-    # Si hay otro administrador en el negocio, conservar TODA la información del negocio y eliminar solo esta cuenta
-    if len(otros_admins) > 0:
-        admin_receptor = otros_admins[0]
-        db.query(Venta).filter(Venta.usuario_id == current_user.id).update({"usuario_id": admin_receptor.id}, synchronize_session=False)
-        db.query(Gasto).filter(Gasto.usuario_id == current_user.id).update({"usuario_id": admin_receptor.id}, synchronize_session=False)
-        db.query(AuditoriaLog).filter(AuditoriaLog.usuario_id == current_user.id).update({"usuario_id": admin_receptor.id}, synchronize_session=False)
-        db.query(Repuesto).filter(Repuesto.updated_by == current_user.id).update({"updated_by": None}, synchronize_session=False)
-        db.delete(current_user)
-        db.commit()
-        return {"mensaje": "Tu cuenta fue eliminada. La información del negocio se conservó intacta para los demás administradores."}
-
-    # Si es VENDEDOR y no hay más admins (caso raro), reasignar a otro usuario si existe
-    if current_user.rol != "ADMIN" and len(otros_usuarios) > 0:
-        receptor = otros_usuarios[0]
-        db.query(Venta).filter(Venta.usuario_id == current_user.id).update({"usuario_id": receptor.id}, synchronize_session=False)
-        db.query(Gasto).filter(Gasto.usuario_id == current_user.id).update({"usuario_id": receptor.id}, synchronize_session=False)
-        db.query(AuditoriaLog).filter(AuditoriaLog.usuario_id == current_user.id).update({"usuario_id": receptor.id}, synchronize_session=False)
-        db.query(Repuesto).filter(Repuesto.updated_by == current_user.id).update({"updated_by": None}, synchronize_session=False)
-        db.delete(current_user)
-        db.commit()
-        return {"mensaje": "Tu cuenta de usuario fue eliminada sin borrar la información del equipo."}
-
-    # Si es el último administrador único, eliminar toda la información del negocio
-    ventas_ids = [v.id for v in db.query(Venta.id).filter(Venta.negocio_id == negocio_id).all()]
-    if ventas_ids:
-        db.query(DetalleVenta).filter(DetalleVenta.venta_id.in_(ventas_ids)).delete(synchronize_session=False)
-
-    db.query(Venta).filter(Venta.negocio_id == negocio_id).delete(synchronize_session=False)
-    db.query(Gasto).filter(Gasto.negocio_id == negocio_id).delete(synchronize_session=False)
-    db.query(AuditoriaLog).filter(AuditoriaLog.negocio_id == negocio_id).delete(synchronize_session=False)
-    db.query(Repuesto).filter(Repuesto.negocio_id == negocio_id).delete(synchronize_session=False)
-    db.query(Usuario).filter(Usuario.negocio_id == negocio_id).delete(synchronize_session=False)
-    db.commit()
-    return {"mensaje": "Tu cuenta única y toda la información asociada han sido eliminadas por completo."}
-
-@app.post("/auth/eliminar-cuenta")
-def eliminar_cuenta_post(current_user: Usuario = Depends(get_current_user), db: Session = Depends(get_db)):
-    return ejecutar_borrado_cuenta(current_user, db)
-
-@app.delete("/auth/eliminar-cuenta")
-def eliminar_cuenta_delete(current_user: Usuario = Depends(get_current_user), db: Session = Depends(get_db)):
-    return ejecutar_borrado_cuenta(current_user, db)
-
-# --- ENDPOINTS DE SINCRONIZACIÓN AISLADA POR NEGOCIO ---
 
 @app.post("/sync/push")
-def sync_push(payload: PushPayload, current_user: Usuario = Depends(get_current_user), db: Session = Depends(get_db)):
-    negocio_id = obtener_negocio_id(current_user, db)
+def sync_push(
+    payload: PushPayload,
+    current_user: Usuario = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    neg_id = current_user.negocio_id
+    procesados = {"repuestos": 0, "eliminados": 0, "ventas": 0, "gastos": 0, "auditoria": 0}
 
     if current_user.rol == "ADMIN":
         for del_id in payload.eliminados:
-            rep_borrar = db.query(Repuesto).filter(Repuesto.id == del_id, Repuesto.negocio_id == negocio_id).first()
-            if rep_borrar:
+            existente = db.query(Repuesto).filter(Repuesto.id == del_id, Repuesto.negocio_id == neg_id).first()
+            if existente:
                 db.query(DetalleVenta).filter(DetalleVenta.repuesto_id == del_id).delete()
-                db.delete(rep_borrar)
+                db.delete(existente)
+                procesados["eliminados"] += 1
 
-        for item in payload.repuestos:
-            existente = db.query(Repuesto).filter(Repuesto.id == item.id, Repuesto.negocio_id == negocio_id).first()
-            if not existente:
-                existente = db.query(Repuesto).filter(Repuesto.codigo == item.codigo, Repuesto.negocio_id == negocio_id).first()
-
-            datos = item.model_dump()
-            datos["stock_actual"] = max(0, int(datos["stock_actual"]))
-            datos["negocio_id"] = negocio_id
-
-            if not existente:
-                if not datos.get("created_at"):
-                    datos["created_at"] = item.updated_at
-                db.add(Repuesto(**datos))
-            else:
-                if item.updated_at >= existente.updated_at:
-                    for key, value in datos.items():
-                        if key != "id":
-                            setattr(existente, key, value)
+    for r in payload.repuestos:
+        existente = db.query(Repuesto).filter(Repuesto.id == r.id, Repuesto.negocio_id == neg_id).first()
+        if not existente:
+            if current_user.rol != "ADMIN":
+                continue
+            nuevo_rep = Repuesto(
+                id=r.id,
+                negocio_id=neg_id,
+                codigo=r.codigo,
+                nombre=r.nombre,
+                marca_compatible=r.marca_compatible,
+                categoria=r.categoria,
+                foto=r.foto,
+                precio_compra=r.precio_compra,
+                precio_venta=r.precio_venta,
+                stock_actual=max(0, r.stock_actual),
+                stock_minimo=r.stock_minimo,
+                created_at=r.created_at or r.updated_at,
+                updated_at=r.updated_at,
+                updated_by=r.updated_by or current_user.id,
+                deleted_at=r.deleted_at,
+            )
+            db.add(nuevo_rep)
+            procesados["repuestos"] += 1
+        else:
+            if r.updated_at > existente.updated_at:
+                if current_user.rol == "ADMIN":
+                    existente.codigo = r.codigo
+                    existente.nombre = r.nombre
+                    existente.marca_compatible = r.marca_compatible
+                    existente.categoria = r.categoria
+                    existente.foto = r.foto
+                    existente.precio_compra = r.precio_compra
+                    existente.precio_venta = r.precio_venta
+                    existente.stock_minimo = r.stock_minimo
+                    existente.deleted_at = r.deleted_at
+                    if r.created_at:
+                        existente.created_at = r.created_at
+                existente.stock_actual = max(0, r.stock_actual)
+                existente.updated_at = r.updated_at
+                existente.updated_by = current_user.id
+                procesados["repuestos"] += 1
 
     for v in payload.ventas:
-        venta_existente = db.query(Venta).filter(Venta.id == v.id, Venta.negocio_id == negocio_id).first()
+        venta_existente = db.query(Venta).filter(Venta.id == v.id, Venta.negocio_id == neg_id).first()
         if not venta_existente:
             nueva_venta = Venta(
                 id=v.id,
-                negocio_id=negocio_id,
+                negocio_id=neg_id,
                 usuario_id=v.usuario_id,
                 cliente_nombre=v.cliente_nombre,
                 metodo_pago=v.metodo_pago,
                 total=v.total,
                 estado=v.estado,
                 created_at=v.created_at,
-                updated_at=v.updated_at
+                updated_at=v.updated_at,
             )
             db.add(nueva_venta)
-            db.flush()
-
-            for det in v.detalles:
-                db.add(DetalleVenta(**det.model_dump()))
-                rep = db.query(Repuesto).filter(Repuesto.id == det.repuesto_id, Repuesto.negocio_id == negocio_id).first()
+            for d in v.detalles:
+                db.add(
+                    DetalleVenta(
+                        id=d.id,
+                        venta_id=v.id,
+                        repuesto_id=d.repuesto_id,
+                        cantidad=d.cantidad,
+                        precio_unitario=d.precio_unitario,
+                        subtotal=d.subtotal,
+                    )
+                )
+                rep = db.query(Repuesto).filter(Repuesto.id == d.repuesto_id, Repuesto.negocio_id == neg_id).first()
                 if rep:
-                    rep.stock_actual = max(0, rep.stock_actual - det.cantidad)
-                    rep.updated_at = datetime.now(timezone.utc)
+                    rep.stock_actual = max(0, rep.stock_actual - d.cantidad)
+                    rep.updated_at = v.updated_at
+            procesados["ventas"] += 1
         else:
             if v.updated_at > venta_existente.updated_at:
+                venta_existente.total = v.total
                 venta_existente.estado = v.estado
                 venta_existente.metodo_pago = v.metodo_pago
                 venta_existente.updated_at = v.updated_at
+                for d in v.detalles:
+                    det_existente = db.query(DetalleVenta).filter(DetalleVenta.id == d.id).first()
+                    if not det_existente:
+                        db.add(
+                            DetalleVenta(
+                                id=d.id,
+                                venta_id=v.id,
+                                repuesto_id=d.repuesto_id,
+                                cantidad=d.cantidad,
+                                precio_unitario=d.precio_unitario,
+                                subtotal=d.subtotal,
+                            )
+                        )
+                        rep = db.query(Repuesto).filter(Repuesto.id == d.repuesto_id, Repuesto.negocio_id == neg_id).first()
+                        if rep:
+                            rep.stock_actual = max(0, rep.stock_actual - d.cantidad)
+                            rep.updated_at = v.updated_at
+                procesados["ventas"] += 1
 
     for g in payload.gastos:
-        if not db.query(Gasto).filter(Gasto.id == g.id, Gasto.negocio_id == negocio_id).first():
-            datos_gasto = g.model_dump()
-            datos_gasto["negocio_id"] = negocio_id
-            db.add(Gasto(**datos_gasto))
+        gasto_existente = db.query(Gasto).filter(Gasto.id == g.id, Gasto.negocio_id == neg_id).first()
+        if not gasto_existente:
+            db.add(
+                Gasto(
+                    id=g.id,
+                    negocio_id=neg_id,
+                    usuario_id=g.usuario_id,
+                    categoria=g.categoria,
+                    descripcion=g.descripcion,
+                    monto=g.monto,
+                    metodo_pago=g.metodo_pago,
+                    created_at=g.created_at,
+                    updated_at=g.updated_at,
+                )
+            )
+            procesados["gastos"] += 1
 
-    for log in payload.auditoria:
-        if not db.query(AuditoriaLog).filter(AuditoriaLog.id == log.id, AuditoriaLog.negocio_id == negocio_id).first():
-            datos_log = log.model_dump()
-            datos_log["negocio_id"] = negocio_id
-            db.add(AuditoriaLog(**datos_log))
+    for a in payload.auditoria:
+        if not db.query(AuditoriaLog).filter(AuditoriaLog.id == a.id, AuditoriaLog.negocio_id == neg_id).first():
+            db.add(
+                AuditoriaLog(
+                    id=a.id,
+                    negocio_id=neg_id,
+                    usuario_id=a.usuario_id,
+                    tabla_afectada=a.tabla_afectada,
+                    registro_id=a.registro_id,
+                    accion=a.accion,
+                    detalle_anterior=a.detalle_anterior,
+                    detalle_nuevo=a.detalle_nuevo,
+                    fecha_hora=a.fecha_hora,
+                )
+            )
+            procesados["auditoria"] += 1
 
     db.commit()
-    return {"status": "ok", "server_time": datetime.now(timezone.utc).isoformat()}
+    return {"ok": True, "procesados": procesados, "server_time": datetime.now(timezone.utc).isoformat()}
+
 
 @app.get("/sync/pull")
-def sync_pull(since: Optional[str] = None, current_user: Usuario = Depends(get_current_user), db: Session = Depends(get_db)):
-    negocio_id = obtener_negocio_id(current_user, db)
-    estado_eq = obtener_estado_equipo_usuario(current_user.id, db)
-
-    query_repuestos = db.query(Repuesto).filter(Repuesto.negocio_id == negocio_id)
-    query_ventas = db.query(Venta).filter(Venta.negocio_id == negocio_id)
-    query_gastos = db.query(Gasto).filter(Gasto.negocio_id == negocio_id)
-    query_auditoria = db.query(AuditoriaLog).filter(AuditoriaLog.negocio_id == negocio_id)
-
-    if since:
-        fecha_desde = datetime.fromisoformat(since)
-        query_repuestos = query_repuestos.filter(Repuesto.updated_at > fecha_desde)
-        query_ventas = query_ventas.filter(Venta.updated_at > fecha_desde)
-        query_gastos = query_gastos.filter(Gasto.updated_at > fecha_desde)
-        query_auditoria = query_auditoria.filter(AuditoriaLog.fecha_hora > fecha_desde)
-
-    repuestos = query_repuestos.all()
-    ventas = query_ventas.order_by(Venta.created_at.desc()).limit(500).all()
-    gastos = query_gastos.order_by(Gasto.created_at.desc()).all() if current_user.rol == "ADMIN" else []
-    usuarios = db.query(Usuario.id, Usuario.nombre, Usuario.email, Usuario.rol, Usuario.activo).filter(Usuario.negocio_id == negocio_id).all()
-    logs = query_auditoria.order_by(AuditoriaLog.fecha_hora.desc()).limit(200).all() if current_user.rol == "ADMIN" else []
+def sync_pull(
+    current_user: Usuario = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    neg_id = current_user.negocio_id
+    repuestos = db.query(Repuesto).filter(Repuesto.negocio_id == neg_id).all()
+    usuarios = db.query(Usuario).filter(Usuario.negocio_id == neg_id).all()
+    ventas = db.query(Venta).filter(Venta.negocio_id == neg_id).order_by(Venta.created_at.desc()).limit(250).all()
+    gastos = db.query(Gasto).filter(Gasto.negocio_id == neg_id).order_by(Gasto.created_at.desc()).limit(250).all()
 
     ventas_data = []
     for v in ventas:
         detalles = db.query(DetalleVenta).filter(DetalleVenta.venta_id == v.id).all()
-        ventas_data.append({
-            "id": str(v.id),
-            "usuario_id": str(v.usuario_id),
-            "cliente_nombre": v.cliente_nombre,
-            "metodo_pago": v.metodo_pago,
-            "total": float(v.total),
-            "estado": v.estado,
-            "created_at": v.created_at.isoformat(),
-            "updated_at": v.updated_at.isoformat(),
-            "detalles": [
-                {
-                    "id": str(d.id),
-                    "venta_id": str(d.venta_id),
-                    "repuesto_id": str(d.repuesto_id),
-                    "cantidad": d.cantidad,
-                    "precio_unitario": float(d.precio_unitario),
-                    "subtotal": float(d.subtotal)
-                }
-                for d in detalles
-            ]
-        })
+        ventas_data.append(
+            {
+                "id": v.id,
+                "usuario_id": v.usuario_id,
+                "cliente_nombre": v.cliente_nombre,
+                "metodo_pago": v.metodo_pago,
+                "total": v.total,
+                "estado": v.estado,
+                "created_at": v.created_at.isoformat(),
+                "updated_at": v.updated_at.isoformat(),
+                "detalles": [
+                    {
+                        "id": d.id,
+                        "venta_id": d.venta_id,
+                        "repuesto_id": d.repuesto_id,
+                        "cantidad": d.cantidad,
+                        "precio_unitario": d.precio_unitario,
+                        "subtotal": d.subtotal,
+                    }
+                    for d in detalles
+                ],
+            }
+        )
+
+    logs = []
+    if current_user.rol == "ADMIN":
+        logs = (
+            db.query(AuditoriaLog)
+            .filter(AuditoriaLog.negocio_id == neg_id)
+            .order_by(AuditoriaLog.fecha_hora.desc())
+            .limit(120)
+            .all()
+        )
 
     return {
         "server_time": datetime.now(timezone.utc).isoformat(),
-        "usuario_actual": {
-            "id": str(current_user.id),
-            "negocio_id": str(negocio_id),
-            "nombre": current_user.nombre,
-            "email": current_user.email,
-            "rol": current_user.rol,
-            "en_equipo_invitado": estado_eq.get("en_equipo_invitado", False),
-            "invitacion_pendiente": estado_eq.get("invitacion_pendiente")
-        },
-        "usuarios": [{"id": str(u.id), "nombre": u.nombre, "email": u.email, "rol": u.rol, "activo": u.activo} for u in usuarios],
+        "usuario_actual": serializar_sesion_usuario(current_user),
+        "usuarios": [
+            {"id": u.id, "nombre": u.nombre, "email": u.email, "rol": u.rol, "activo": u.activo}
+            for u in usuarios
+        ],
         "repuestos": [
             {
-                "id": str(r.id),
+                "id": r.id,
                 "codigo": r.codigo,
                 "nombre": r.nombre,
                 "marca_compatible": r.marca_compatible,
-                "categoria": r.categoria or "General",
+                "categoria": r.categoria,
                 "foto": r.foto,
-                "precio_compra": float(r.precio_compra) if current_user.rol == "ADMIN" else 0,
-                "precio_venta": float(r.precio_venta),
+                "precio_compra": r.precio_compra,
+                "precio_venta": r.precio_venta,
                 "stock_actual": max(0, r.stock_actual),
                 "stock_minimo": r.stock_minimo,
-                "created_at": r.created_at.isoformat() if r.created_at else r.updated_at.isoformat(),
+                "created_at": (r.created_at or r.updated_at).isoformat(),
                 "updated_at": r.updated_at.isoformat(),
-                "updated_by": str(r.updated_by) if r.updated_by else None,
+                "updated_by": r.updated_by,
                 "deleted_at": r.deleted_at.isoformat() if r.deleted_at else None,
             }
             for r in repuestos
@@ -627,28 +835,28 @@ def sync_pull(since: Optional[str] = None, current_user: Usuario = Depends(get_c
         "ventas": ventas_data,
         "gastos": [
             {
-                "id": str(g.id),
-                "usuario_id": str(g.usuario_id),
+                "id": g.id,
+                "usuario_id": g.usuario_id,
                 "categoria": g.categoria,
                 "descripcion": g.descripcion,
-                "monto": float(g.monto),
+                "monto": g.monto,
                 "metodo_pago": g.metodo_pago,
                 "created_at": g.created_at.isoformat(),
-                "updated_at": g.updated_at.isoformat()
+                "updated_at": g.updated_at.isoformat(),
             }
             for g in gastos
         ],
         "auditoria": [
             {
-                "id": str(l.id),
-                "usuario_id": str(l.usuario_id),
+                "id": l.id,
+                "usuario_id": l.usuario_id,
                 "tabla_afectada": l.tabla_afectada,
-                "registro_id": str(l.registro_id),
+                "registro_id": l.registro_id,
                 "accion": l.accion,
                 "detalle_anterior": l.detalle_anterior,
                 "detalle_nuevo": l.detalle_nuevo,
-                "fecha_hora": l.fecha_hora.isoformat()
+                "fecha_hora": l.fecha_hora.isoformat(),
             }
             for l in logs
-        ]
+        ],
     }
