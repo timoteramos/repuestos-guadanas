@@ -1,5 +1,12 @@
+# PROPÓSITO DEL ARCHIVO:
+# Indica a Git qué archivos y carpetas debe ignorar para no subirlos al repositorio (GitHub),
+# protegiendo credenciales privadas y evitando archivos temporales pesados.
+
 .env
+**/.env
 __pycache__/
+**/__pycache__/
 *.pyc
 venv/
 .vscode/
+**/.vscode/

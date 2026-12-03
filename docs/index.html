@@ -1,19 +1,32 @@
+<!--
+PROPÓSITO DEL ARCHIVO:
+Estructura principal (SPA - Single Page Application) de la aplicación web progresiva (PWA) "Taller de Guadañas".
+Contiene:
+1. Las vistas de inicio de sesión y registro de cuenta nueva.
+2. El encabezado superior con estado de conexión (En línea / Offline) y botón de sincronización.
+3. Las 5 pestañas principales: Inicio (Dashboard), Vender (POS), Inventario, Gastos y Cuenta (Administración/Excel).
+4. La ventana dedicada para consultar el registro de ventas y gestionar el cobro de pagos pendientes.
+-->
 <!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Taller de Guadañas</title>
+  <!-- Enlace al manifiesto PWA para permitir instalar la app en celulares y PC -->
   <link rel="manifest" href="./manifest.json">
   <meta name="theme-color" content="#16a34a">
   <link rel="stylesheet" href="./css/styles.css">
+  <!-- Dexie.js: envoltorio para IndexedDB que permite guardar toda la base de datos localmente sin internet -->
   <script src="https://unpkg.com/dexie@4.0.8/dist/dexie.js"></script>
+  <!-- SheetJS: librería para generar y descargar reportes reales en formato Excel (.xlsx) -->
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 </head>
 <body>
 
   <!-- PANTALLA DE LOGIN Y CREACIÓN DE CUENTA NUEVA -->
   <div id="view-login" class="container" style="margin-top: 32px;">
+    <!-- Caja de inicio de sesión -->
     <div id="box-login" class="card">
       <h2 style="margin-top:0;">Taller de Guadañas</h2>
       <p style="color:var(--muted); font-size:14px;">Inicia sesión con tu cuenta para gestionar tu inventario y ventas en línea o sin internet.</p>
@@ -31,6 +44,7 @@
       <button type="button" class="secondary" style="margin-bottom:0;" onclick="mostrarFormularioRegistroPublico(true)">Crear Cuenta de Administrador</button>
     </div>
 
+    <!-- Caja de registro público para crear un taller nuevo -->
     <div id="box-register" class="card hidden">
       <h2 style="margin-top:0;">Crear Cuenta Nueva</h2>
       <p style="color:var(--muted); font-size:13px;">Tu cuenta tendrá su propio inventario, ventas y gastos totalmente independientes y privados.</p>
@@ -49,8 +63,9 @@
     </div>
   </div>
 
-  <!-- APLICACIÓN PRINCIPAL -->
+  <!-- APLICACIÓN PRINCIPAL (OCULTA HASTA INICIAR SESIÓN) -->
   <div id="app-shell" class="hidden">
+    <!-- Barra superior fija con nombre de usuario, indicador de red y botón de sincronización -->
     <header class="topbar">
       <div>
         <strong style="display:block;">Taller de Guadañas</strong>
@@ -63,9 +78,9 @@
     </header>
 
     <main class="container">
-      <!-- PESTAÑA 1: INICIO (DASHBOARD) -->
+      <!-- PESTAÑA 1: INICIO (DASHBOARD DE MÉTRICAS Y GRÁFICAS) -->
       <section id="tab-inicio" class="tab-content">
-        <!-- BANNER DE INVITACIÓN DE EQUIPO PENDIENTE (PIDE PERMISO) -->
+        <!-- BANNER DE INVITACIÓN DE EQUIPO PENDIENTE (PIDE PERMISO PARA UNIRSE A OTRO TALLER) -->
         <div id="banner-invitacion" class="card hidden" style="border-left: 5px solid #0284c7; background: #eff6ff;">
           <h3 style="margin-top:0; margin-bottom:6px; color:#0f172a;">Invitación a Equipo de Trabajo</h3>
           <p id="texto-invitacion" style="margin:0 0 12px 0; font-size:13.5px; color:#1e293b;"></p>
@@ -87,7 +102,7 @@
           Registro de Ventas y Pagos Pendientes
         </button>
 
-        <!-- TARJETAS DEL DÍA -->
+        <!-- TARJETAS KPI DEL DÍA ACTUAL -->
         <div class="card kpi-card">
           <small style="color:var(--muted); font-weight:600; text-transform:uppercase;">Dinero cobrado hoy (Ventas + Abonos)</small>
           <div id="inicio-total-hoy" style="font-size:26px; font-weight:800; color:var(--primary); margin-top:4px;">$0</div>
@@ -105,6 +120,7 @@
           <div id="inicio-ingresos-hoy" style="font-size:26px; font-weight:800; color:#0284c7; margin-top:4px;">$0</div>
           <small style="color:var(--muted);">Ganancia neta real del día actual</small>
 
+          <!-- Botón desplegable para ver el desglose histórico diario de ingresos -->
           <button type="button" id="btn-toggle-ingresos" style="margin-top:12px; margin-bottom:0; background:#0284c7;" onclick="toggleTablaIngresos()">
             Ingresos
           </button>
@@ -114,19 +130,21 @@
           </div>
         </div>
 
-        <!-- TARJETA DE COSTO TOTAL DEL INVENTARIO -->
+        <!-- TARJETA DE COSTO TOTAL DEL INVENTARIO (SOLO VISIBLE PARA ADMINISTRADORES) -->
         <div class="card admin-only" style="border-left: 5px solid #7c3aed;">
           <small style="color:var(--muted); font-weight:600; text-transform:uppercase;">Costo total del inventario actual</small>
           <div id="inicio-costo-inventario" style="font-size:24px; font-weight:800; color:#7c3aed; margin-top:4px;">$0</div>
           <small id="inicio-unidades-inventario" style="color:var(--muted);">0 unidades en bodega</small>
         </div>
 
+        <!-- Gráfica de barras con los ingresos netos de los últimos 7 días -->
         <div class="card">
           <h3 style="margin-top:0; margin-bottom:4px;">Ingresos Netos de la Semana (Últimos 7 días)</h3>
           <small style="color:var(--muted);">Dinero cobrado menos gastos por día (sin contar fiados no pagados)</small>
           <div id="inicio-grafica-semana" class="chart-bars"></div>
         </div>
 
+        <!-- Alerta de repuestos próximos a agotarse -->
         <div class="card">
           <h3 style="margin-top:0; margin-bottom:6px;">Productos con Pocas Unidades</h3>
           <small style="color:var(--muted); display:block; margin-bottom:10px;">Repuestos con 3 unidades o menos en inventario</small>
@@ -142,11 +160,13 @@
 
         <div class="card">
           <h3 style="margin-top:0;">Registro de Ventas y Pagos Pendientes</h3>
+          <!-- Selector entre historial de ventas y deudas pendientes -->
           <div class="filtros-bar">
             <button type="button" id="btn-tabla-ventas" class="active" onclick="cambiarTablaVentas('ventas', this)">Registro de Ventas</button>
             <button type="button" id="btn-tabla-pendientes" onclick="cambiarTablaVentas('pendientes', this)">Pagos Pendientes</button>
           </div>
 
+          <!-- Filtro por fecha específica -->
           <div id="filtro-fecha-ventas-box" style="display:flex; gap:8px; align-items:center; margin-bottom:10px;">
             <input type="date" id="filtro-fecha-ventas" style="margin-bottom:0; flex:1;" onchange="renderizarTablaVentasYPendientes()">
             <button type="button" class="small secondary" onclick="limpiarFiltroFechaVentas()">Ver todas</button>
@@ -174,6 +194,7 @@
             <button type="button" style="margin-bottom:0;" onclick="confirmarCobroPendiente()">Confirmar Pago</button>
           </div>
 
+          <!-- Contenedor donde se renderiza dinámicamente la tabla -->
           <div id="contenedor-tabla-ventas" class="table-responsive"></div>
         </div>
       </section>
@@ -189,7 +210,7 @@
         <div class="card">
           <h3 style="margin-top:0;">Carrito Actual</h3>
 
-          <!-- OPCIÓN PARA AGREGAR MANO DE OBRA DEL MECÁNICO -->
+          <!-- OPCIÓN PARA AGREGAR MANO DE OBRA DEL MECÁNICO SIN DESCONTAR INVENTARIO -->
           <div style="background:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:10px; margin-bottom:12px;">
             <strong style="display:block; font-size:13px; color:#334155; margin-bottom:6px;">+ Mano de Obra del Mecánico</strong>
             <input type="text" id="mo-descripcion" placeholder="Descripción del trabajo (ej. Mantenimiento y carburación)" style="margin-bottom:6px;">
@@ -226,6 +247,7 @@
           <button id="btn-toggle-registro" onclick="abrirNuevoProducto()">+ Registrar Producto en Inventario</button>
         </div>
 
+        <!-- Formulario para crear o editar un repuesto (solo ADMIN) -->
         <div id="card-registro-producto" class="card admin-only hidden">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
             <h3 id="titulo-form-producto" style="margin:0;">Registrar Producto</h3>
@@ -236,6 +258,7 @@
             <input type="hidden" id="rep-edit-id" value="">
             <input type="text" id="rep-codigo" placeholder="Código / Referencia (ej. BUJ-01)" oninput="verificarCodigoExistente()" required>
 
+            <!-- Alerta automática si el código ya existe para evitar duplicados -->
             <div id="aviso-producto-existente" class="aviso-existente hidden">
               <div id="texto-producto-existente" style="margin-bottom:6px;"></div>
               <button type="button" class="small" onclick="rellenarProductoExistente()">Rellenar datos anteriores y sumar cantidad</button>
@@ -247,6 +270,7 @@
             <input type="number" id="rep-venta" placeholder="Precio de venta al público" required>
             <input type="number" id="rep-stock" placeholder="Cantidad" min="0" required>
 
+            <!-- Captura o subida de foto con vista previa -->
             <label class="field-label" for="rep-foto">Foto del producto (opcional)</label>
             <input type="file" id="rep-foto" accept="image/*" capture="environment" onchange="previsualizarFoto(event)">
             <div id="preview-foto-box" class="hidden" style="margin-bottom:10px; text-align:center;">
@@ -259,6 +283,7 @@
           </form>
         </div>
 
+        <!-- Listado y filtros del inventario actual -->
         <div class="card">
           <h3 style="margin-top:0;">Inventario Actual</h3>
           <input type="text" id="buscador-inventario" placeholder="Filtrar inventario por nombre o código..." oninput="renderizarTodo()">
@@ -303,7 +328,7 @@
         </div>
       </section>
 
-      <!-- PESTAÑA 5: CUENTA -->
+      <!-- PESTAÑA 5: CUENTA Y ADMINISTRACIÓN -->
       <section id="tab-admin" class="tab-content hidden">
         <div class="card">
           <button class="secondary" style="margin-bottom:10px;" onclick="cerrarSesion()">Cerrar Sesión</button>
@@ -311,12 +336,14 @@
           <button class="danger" style="margin-bottom:0;" onclick="eliminarMiCuenta()">Eliminar Cuenta</button>
         </div>
 
+        <!-- Exportación de reporte completo en Excel (.xlsx) -->
         <div class="card admin-only">
           <h3 style="margin-top:0;">Exportar Reporte Completo</h3>
           <p style="font-size:13px; color:var(--muted); margin-top:0;">Descarga un archivo de Excel (.xlsx) organizado por hojas con el Inventario, Ventas, Pagos Pendientes y Gastos de tu cuenta.</p>
           <button style="margin-bottom:0;" onclick="exportarExcelCompleto()">Descargar Hoja de Excel (.xlsx)</button>
         </div>
 
+        <!-- Botón y formulario para invitar colaboradores al equipo -->
         <div class="admin-only" style="margin-bottom: 14px;">
           <button id="btn-toggle-empleado" class="secondary" style="margin-bottom:0;" onclick="toggleFormularioEmpleado()">+ Invitar / Crear Cuenta de Equipo (Admin o Vendedor)</button>
         </div>
@@ -346,11 +373,13 @@
           </form>
         </div>
 
+        <!-- Listado de miembros del equipo -->
         <div class="card admin-only">
           <h3 style="margin-top:0;">Cuentas del Equipo</h3>
           <div id="usuarios-equipo-lista"></div>
         </div>
 
+        <!-- Bitácora de auditoría -->
         <div class="card admin-only">
           <h3 style="margin-top:0;">Auditoría de Cambios (Quién y Cuándo)</h3>
           <div id="auditoria-lista"></div>
@@ -358,7 +387,7 @@
       </section>
     </main>
 
-    <!-- BARRA INFERIOR DE NAVEGACIÓN -->
+    <!-- BARRA INFERIOR DE NAVEGACIÓN TIPO APP MÓVIL -->
     <nav class="bottom-nav">
       <button id="nav-inicio" class="active" onclick="mostrarTab('tab-inicio', this)">Inicio</button>
       <button id="nav-ventas" onclick="mostrarTab('tab-ventas', this)">Vender</button>
@@ -368,6 +397,7 @@
     </nav>
   </div>
 
+  <!-- Scripts de base de datos local, sincronización y lógica de interfaz -->
   <script src="./js/db.js"></script>
   <script src="./js/sync.js"></script>
   <script src="./js/app.js"></script>

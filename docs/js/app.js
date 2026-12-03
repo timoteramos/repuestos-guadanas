@@ -1,3 +1,16 @@
+/**
+ * PROPÓSITO DEL ARCHIVO:
+ * Controlador principal de la interfaz de usuario y lógica de negocio en el cliente (Frontend).
+ * Gestiona:
+ * 1. Registro del Service Worker y detección en tiempo real de conexión a internet (online/offline).
+ * 2. Autenticación, registro público, invitaciones de equipo, salida de equipo y eliminación de cuenta.
+ * 3. CRUD completo de inventario (crear, editar, eliminar, ajustar cantidad, compresión de fotos en Canvas y detección de códigos repetidos).
+ * 4. Punto de venta (POS) con carrito, mano de obra de mecánico y acumulación/cobro parcial o total de pagos pendientes.
+ * 5. Dashboard de inicio (KPIs diarios, tabla desplegable de ingresos, gráfica semanal y alertas de bajo stock).
+ * 6. Exportación de reportes en Excel (.xlsx) y navegación táctil horizontal (swipe) entre pestañas.
+ */
+
+// --- RESPALDO DE FUNCIONES GLOBALES DE SESIÓN Y LIMPIEZA ---
 if (typeof window.getSession !== 'function') {
   window.getSession = function () {
     const raw = localStorage.getItem('sesion_guadanas');
@@ -22,17 +35,22 @@ if (typeof window.limpiarBaseLocalPorCambioCuenta !== 'function') {
   };
 }
 
-let carrito = [];
-let filtroInventarioActual = 'todos';
-let tablaVentasActual = 'ventas';
-let fotoBase64Actual = null;
-let productoExistenteDetectado = null;
-let clienteCobroSeleccionado = null;
+// --- VARIABLES DE ESTADO EN MEMORIA ---
+let carrito = [];                         // Ítems añadidos a la venta actual
+let filtroInventarioActual = 'todos';     // Filtro activo en Inventario ('todos', 'disponibles', 'agotados')
+let tablaVentasActual = 'ventas';         // Sub-vista activa en historial ('ventas' o 'pendientes')
+let fotoBase64Actual = null;              // Almacena temporalmente la imagen comprimida del repuesto
+let productoExistenteDetectado = null;    // Guarda el repuesto si el usuario escribe un código ya existente
+let clienteCobroSeleccionado = null;      // Datos del cliente seleccionado para cobrar una deuda pendiente
 
+// Registra el Service Worker para habilitar el funcionamiento offline de la PWA
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').catch(console.error);
 }
 
+/**
+ * Actualiza la etiqueta visual superior ('En línea' en verde o 'Sin internet' en rojo).
+ */
 function actualizarEstadoRed() {
   const badge = document.getElementById('net-status');
   if (!badge) return;
@@ -47,6 +65,7 @@ function actualizarEstadoRed() {
 window.addEventListener('online', actualizarEstadoRed);
 window.addEventListener('offline', actualizarEstadoRed);
 
+// Al cargar la página, verifica si ya existe una sesión guardada para entrar directo sin pedir login
 window.addEventListener('DOMContentLoaded', async () => {
   actualizarEstadoRed();
   const sesion = getSession();
@@ -57,7 +76,13 @@ window.addEventListener('DOMContentLoaded', async () => {
   }
 });
 
-// --- VER / OCULTAR CONTRASEÑA Y VALIDACIÓN ---
+// =============================================================================
+// SECCIÓN 1: UTILIDADES DE CONTRASEÑA, ERRORES Y REGLAS DE PAGOS PENDIENTES
+// =============================================================================
+
+/**
+ * Alterna el tipo de un input entre 'password' (oculto) y 'text' (visible).
+ */
 function toggleVisibilidadPassword(inputId, btn) {
   const input = document.getElementById(inputId);
   if (!input) return;
@@ -70,6 +95,9 @@ function toggleVisibilidadPassword(inputId, btn) {
   }
 }
 
+/**
+ * Valida en el navegador que la contraseña tenga al menos una letra y un número.
+ */
 function validarContrasenaCliente(pass) {
   const tieneLetra = /[A-Za-zÁÉÍÓÚáéíóúÑñ]/.test(pass);
   const tieneNumero = /[0-9]/.test(pass);
@@ -79,6 +107,9 @@ function validarContrasenaCliente(pass) {
   return null;
 }
 
+/**
+ * Muestra u oculta una caja de alerta roja con un mensaje de error específico.
+ */
 function mostrarErrorCaja(elementId, mensaje) {
   const el = document.getElementById(elementId);
   if (!el) return;
@@ -91,17 +122,29 @@ function mostrarErrorCaja(elementId, mensaje) {
   }
 }
 
+/**
+ * Comprueba si el método de pago corresponde a una cuenta por cobrar (fiado).
+ */
 function esMetodoPagoPendiente(metodo) {
   return metodo === 'Pagos Pendientes' || metodo === 'Fiado';
 }
 
+/**
+ * Determina si una venta tiene saldo pendiente activo por cobrar.
+ */
 function esVentaPendienteDePago(v) {
   return esMetodoPagoPendiente(v.metodo_pago) &&
     (v.estado === 'PAGO_PENDIENTE' || v.estado === 'FIADO_PENDIENTE') &&
     Number(v.total || 0) > 0;
 }
 
-// --- AUTENTICACIÓN, REGISTRO, INVITACIONES Y ELIMINACIÓN DE CUENTA ---
+// =============================================================================
+// SECCIÓN 2: AUTENTICACIÓN, REGISTRO, INVITACIONES Y ELIMINACIÓN DE CUENTA
+// =============================================================================
+
+/**
+ * Alterna entre la tarjeta de Iniciar Sesión y la tarjeta de Crear Cuenta Nueva.
+ */
 function mostrarFormularioRegistroPublico(mostrar) {
   mostrarErrorCaja('login-error', '');
   mostrarErrorCaja('reg-error', '');
@@ -114,6 +157,9 @@ function mostrarFormularioRegistroPublico(mostrar) {
   }
 }
 
+/**
+ * Envía los datos del formulario público para crear una nueva cuenta de Administrador.
+ */
 async function registrarCuentaNueva(e) {
   e.preventDefault();
   mostrarErrorCaja('reg-error', '');
@@ -157,6 +203,9 @@ async function registrarCuentaNueva(e) {
   }
 }
 
+/**
+ * Autentica al usuario contra el servidor; si cambia de taller/negocio, limpia la BD local previa.
+ */
 async function iniciarSesion(e) {
   e.preventDefault();
   const email = document.getElementById('login-email').value.trim();
@@ -186,6 +235,9 @@ async function iniciarSesion(e) {
   }
 }
 
+/**
+ * Cierra la sesión actual, borra los datos locales y recarga la aplicación.
+ */
 async function cerrarSesion() {
   if (confirm('¿Seguro que deseas cerrar sesión?')) {
     await limpiarBaseLocalPorCambioCuenta();
@@ -194,6 +246,9 @@ async function cerrarSesion() {
   }
 }
 
+/**
+ * Envía al servidor la respuesta (aceptar = true/false) ante una invitación de equipo pendiente.
+ */
 async function responderInvitacionEquipo(aceptar) {
   const sesion = getSession();
   if (!sesion) return;
@@ -232,6 +287,9 @@ async function responderInvitacionEquipo(aceptar) {
   }
 }
 
+/**
+ * Permite a un usuario invitado abandonar el taller compartido y regresar a su propio espacio privado.
+ */
 async function salirDelEquipoInvitado() {
   const sesion = getSession();
   if (!sesion) return;
@@ -272,6 +330,9 @@ async function salirDelEquipoInvitado() {
   }
 }
 
+/**
+ * Solicita doble confirmación y elimina permanentemente la cuenta del usuario en el servidor.
+ */
 async function eliminarMiCuenta() {
   const sesion = getSession();
   if (!sesion) return;
@@ -291,6 +352,7 @@ async function eliminarMiCuenta() {
   if (!confirmar2) return;
 
   try {
+    // Despierta el servidor en Render si estaba en reposo antes de enviar la petición
     await fetch(`${API_URL}/health`).catch(() => {});
 
     const res = await fetch(`${API_URL}/auth/eliminar-cuenta`, {
@@ -314,6 +376,9 @@ async function eliminarMiCuenta() {
   }
 }
 
+/**
+ * Muestra u oculta banners de invitación, botón de salir del equipo y controles exclusivos de ADMIN.
+ */
 function actualizarBannerInvitacionYEquipo(sesion) {
   const u = sesion?.usuario || {};
   document.getElementById('user-info').textContent = `${u.nombre} (${u.rol})`;
@@ -346,6 +411,9 @@ function actualizarBannerInvitacionYEquipo(sesion) {
   });
 }
 
+/**
+ * Oculta el login, muestra la aplicación principal y personaliza el saludo inicial.
+ */
 function iniciarInterfaz(sesion) {
   document.getElementById('view-login').classList.add('hidden');
   document.getElementById('app-shell').classList.remove('hidden');
@@ -360,6 +428,9 @@ function iniciarInterfaz(sesion) {
   toggleFormularioEmpleado(false);
 }
 
+/**
+ * Cambia la pestaña visible y resalta el botón correspondiente en la barra de navegación inferior.
+ */
 function mostrarTab(tabId, btn) {
   document.querySelectorAll('.tab-content').forEach(t => t.classList.add('hidden'));
   document.getElementById(tabId).classList.remove('hidden');
@@ -370,7 +441,10 @@ function mostrarTab(tabId, btn) {
   if (tabId === 'tab-admin') toggleFormularioEmpleado(false);
 }
 
-// --- VENTANA DEDICADA DE REGISTRO DE VENTAS Y PAGOS PENDIENTES ---
+// =============================================================================
+// SECCIÓN 3: VISTAS DESPLEGABLES Y FORMULARIO DE INVENTARIO + FOTOS
+// =============================================================================
+
 function abrirVistaVentasPendientes() {
   document.querySelectorAll('.tab-content').forEach(t => t.classList.add('hidden'));
   document.getElementById('tab-ventas-pendientes').classList.remove('hidden');
@@ -385,7 +459,6 @@ function volverAInicio() {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-// --- BOTÓN Y TABLA OCULTA DE INGRESOS DIARIOS EN INICIO ---
 function toggleTablaIngresos() {
   const box = document.getElementById('box-tabla-ingresos');
   const btn = document.getElementById('btn-toggle-ingresos');
@@ -401,7 +474,6 @@ function toggleTablaIngresos() {
   }
 }
 
-// --- FORMULARIO DESPLEGABLE DE EMPLEADO ---
 function toggleFormularioEmpleado(forzar = null) {
   const card = document.getElementById('card-crear-empleado');
   const btn = document.getElementById('btn-toggle-empleado');
@@ -420,7 +492,6 @@ function toggleFormularioEmpleado(forzar = null) {
   }
 }
 
-// --- FORMULARIO DESPLEGABLE, EDITAR, ELIMINAR Y AUTO-RELLENO DE PRODUCTO ---
 function abrirNuevoProducto() {
   document.getElementById('form-producto').reset();
   document.getElementById('rep-edit-id').value = '';
@@ -448,6 +519,9 @@ function cerrarFormularioProducto() {
   limpiarFoto();
 }
 
+/**
+ * Carga los datos de un repuesto existente en el formulario para modificarlo.
+ */
 async function editarProductoInventario(id) {
   const sesion = getSession();
   if (sesion.usuario.rol !== 'ADMIN') return;
@@ -480,6 +554,9 @@ async function editarProductoInventario(id) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
+/**
+ * Elimina un producto del inventario local y lo encola para eliminarlo también en PostgreSQL.
+ */
 async function eliminarProductoDefinitivo(id) {
   const sesion = getSession();
   if (sesion.usuario.rol !== 'ADMIN') return;
@@ -502,6 +579,9 @@ async function eliminarProductoDefinitivo(id) {
   sincronizarDatos();
 }
 
+/**
+ * Busca en tiempo real si el código escrito ya existe para ofrecer sumar cantidad en vez de duplicar.
+ */
 async function verificarCodigoExistente() {
   if (document.getElementById('rep-edit-id').value) return;
 
@@ -526,6 +606,9 @@ async function verificarCodigoExistente() {
   }
 }
 
+/**
+ * Autocompleta los campos del formulario con los datos previos del producto detectado por código.
+ */
 function rellenarProductoExistente() {
   if (!productoExistenteDetectado) return;
   const p = productoExistenteDetectado;
@@ -545,6 +628,10 @@ function rellenarProductoExistente() {
   }
 }
 
+/**
+ * Lee la foto seleccionada/tomada con cámara, la redimensiona a máximo 360px de ancho usando Canvas
+ * y la comprime a JPEG (calidad 0.65) para que pese muy poco al sincronizar.
+ */
 function previsualizarFoto(event) {
   const archivo = event.target.files[0];
   if (!archivo) return;
@@ -585,7 +672,9 @@ function cambiarFiltroInventario(filtro, btn) {
   renderizarTodo();
 }
 
-// --- INVENTARIO DE REPUESTOS ---
+/**
+ * Guarda un repuesto nuevo, suma unidades a un reingreso o actualiza un producto editado.
+ */
 async function guardarRepuesto(e) {
   e.preventDefault();
   const sesion = getSession();
@@ -646,6 +735,9 @@ async function guardarRepuesto(e) {
   sincronizarDatos();
 }
 
+/**
+ * Incrementa (+1) o decrementa (-1) rápidamente la cantidad disponible de un repuesto.
+ */
 async function ajustarStockRapido(id, delta) {
   const sesion = getSession();
   if (sesion.usuario.rol !== 'ADMIN') return;
@@ -665,7 +757,10 @@ async function ajustarStockRapido(id, delta) {
   sincronizarDatos();
 }
 
-// --- GASTOS DEL LOCAL ---
+// =============================================================================
+// SECCIÓN 4: REGISTRO DE GASTOS DEL LOCAL
+// =============================================================================
+
 async function guardarGasto(e) {
   e.preventDefault();
   const sesion = getSession();
@@ -699,7 +794,13 @@ async function guardarGasto(e) {
   sincronizarDatos();
 }
 
-// --- PUNTO DE VENTA (POS), MANO DE OBRA Y PAGOS PENDIENTES ---
+// =============================================================================
+// SECCIÓN 5: PUNTO DE VENTA (POS), MANO DE OBRA Y PAGOS PENDIENTES
+// =============================================================================
+
+/**
+ * Añade un repuesto al carrito verificando que no supere la cantidad disponible en inventario.
+ */
 function agregarAlCarrito(rep) {
   if (rep.stock_actual <= 0) return alert('Sin cantidad disponible de este producto.');
   const existente = carrito.find(i => !i.esManoObra && i.repuesto.id === rep.id);
@@ -712,6 +813,9 @@ function agregarAlCarrito(rep) {
   renderizarCarrito();
 }
 
+/**
+ * Añade un servicio de mano de obra del mecánico al carrito (no descuenta unidades del inventario).
+ */
 function agregarManoDeObraAlCarrito() {
   const descInput = document.getElementById('mo-descripcion');
   const precioInput = document.getElementById('mo-precio');
@@ -742,6 +846,9 @@ function quitarDelCarrito(index) {
   renderizarCarrito();
 }
 
+/**
+ * Dibuja los ítems seleccionados en el carrito y calcula el total a cobrar.
+ */
 function renderizarCarrito() {
   const cont = document.getElementById('carrito-lista');
   const totalEl = document.getElementById('carrito-total');
@@ -774,6 +881,10 @@ function renderizarCarrito() {
   totalEl.textContent = `$${total.toLocaleString('es-CO')}`;
 }
 
+/**
+ * Procesa la venta: descuenta stock, suma la deuda si el cliente ya tenía pagos pendientes,
+ * o crea el registro de venta/deuda y dispara la sincronización.
+ */
 async function confirmarVenta() {
   if (carrito.length === 0) return alert('Agrega al menos un producto o mano de obra a la venta.');
   const sesion = getSession();
@@ -808,6 +919,7 @@ async function confirmarVenta() {
         sincronizado: 0
       });
 
+      // Descuenta inmediatamente del inventario local
       const repLocal = await db.repuestos.get(item.repuesto.id);
       if (repLocal) {
         repLocal.stock_actual = Math.max(0, repLocal.stock_actual - item.cantidad);
@@ -817,7 +929,7 @@ async function confirmarVenta() {
     }
   }
 
-  // Si es Pagos Pendientes, buscar si el cliente ya tiene una deuda pendiente para sumarla
+  // Si es Pagos Pendientes, verifica si ese cliente ya debe dinero para acumularlo en la misma cuenta
   if (esPendiente) {
     const todasVentas = await db.ventas.toArray();
     const deudaExistente = todasVentas.find(
@@ -854,7 +966,7 @@ async function confirmarVenta() {
     }
   }
 
-  // Crear nuevo registro (ya sea venta cobrada o primera deuda pendiente del cliente)
+  // Crea un nuevo registro de venta o primera deuda pendiente
   const ventaId = crypto.randomUUID();
   const estadoVenta = esPendiente ? 'PAGO_PENDIENTE' : 'COMPLETADA';
 
@@ -893,6 +1005,10 @@ async function confirmarVenta() {
   sincronizarDatos();
 }
 
+// =============================================================================
+// SECCIÓN 6: HISTORIAL DE VENTAS Y COBRO TOTAL O PARCIAL DE DEUDAS PENDIENTES
+// =============================================================================
+
 function cambiarTablaVentas(tipo, btn) {
   tablaVentasActual = tipo;
   cerrarBoxCobroPendiente();
@@ -913,6 +1029,9 @@ function limpiarFiltroFechaVentas() {
   renderizarTablaVentasYPendientes();
 }
 
+/**
+ * Convierte una fecha ISO UTC a formato local YYYY-MM-DD respetando la zona horaria del dispositivo.
+ */
 function obtenerFechaLocalYYYYMMDD(isoString) {
   const d = new Date(isoString);
   const year = d.getFullYear();
@@ -921,7 +1040,6 @@ function obtenerFechaLocalYYYYMMDD(isoString) {
   return `${year}-${month}-${day}`;
 }
 
-// --- COBRO TOTAL O PARCIAL (ABONO) DE PAGOS PENDIENTES ---
 function abrirBoxCobroPendiente(clienteNombre, saldoTotal) {
   clienteCobroSeleccionado = { nombre: clienteNombre, saldo: saldoTotal };
   const box = document.getElementById('box-cobro-pendiente');
@@ -958,6 +1076,10 @@ function actualizarVistaTipoCobro() {
   }
 }
 
+/**
+ * Aplica un pago total o abono parcial sobre las deudas pendientes de un cliente
+ * y registra el monto recibido hoy como ingreso real en caja.
+ */
 async function confirmarCobroPendiente() {
   if (!clienteCobroSeleccionado) return;
   const sesion = getSession();
@@ -976,6 +1098,7 @@ async function confirmarCobroPendiente() {
     }
   }
 
+  // Ordena las deudas del cliente de la más antigua a la más reciente para ir descontando el abono
   const todasVentas = await db.ventas.toArray();
   const deudasCliente = todasVentas
     .filter(v => esVentaPendienteDePago(v) && (v.cliente_nombre || '').trim().toLowerCase() === clienteCobroSeleccionado.nombre.trim().toLowerCase())
@@ -1003,7 +1126,7 @@ async function confirmarCobroPendiente() {
 
   const saldoRestante = Math.max(0, saldoTotal - montoPagado);
 
-  // Registrar el dinero efectivamente recibido hoy como ingreso real
+  // Crea un registro de ingreso real hoy por el dinero abonado/cobrado
   const ingresoId = crypto.randomUUID();
   const conceptoIngreso = saldoRestante === 0
     ? `${clienteCobroSeleccionado.nombre} (Pago total deuda pendiente)`
@@ -1035,6 +1158,9 @@ async function confirmarCobroPendiente() {
   sincronizarDatos();
 }
 
+/**
+ * Construye la tabla HTML de Registro de Ventas o la tabla agrupada de Pagos Pendientes.
+ */
 async function renderizarTablaVentasYPendientes() {
   const cont = document.getElementById('contenedor-tabla-ventas');
   if (!cont) return;
@@ -1052,6 +1178,7 @@ async function renderizarTablaVentasYPendientes() {
     detallesPorVenta[d.venta_id].push(`${d.cantidad}x ${nombreProd}`);
   });
 
+  // Recupera descripciones de mano de obra desde auditoría si no están en detalle_ventas
   logs.forEach(l => {
     if (l.tabla_afectada === 'ventas' && l.detalle_nuevo && Array.isArray(l.detalle_nuevo.items)) {
       if (!detallesPorVenta[l.registro_id] || detallesPorVenta[l.registro_id].length === 0) {
@@ -1061,7 +1188,7 @@ async function renderizarTablaVentasYPendientes() {
   });
 
   if (tablaVentasActual === 'pendientes') {
-    // Agrupar deudas pendientes activas por cliente para sumar sus valores
+    // Agrupa las deudas pendientes activas por cliente
     const deudasPorCliente = {};
     ventas.filter(v => esVentaPendienteDePago(v)).forEach(v => {
       const clave = (v.cliente_nombre || 'Cliente').trim().toLowerCase();
@@ -1116,7 +1243,7 @@ async function renderizarTablaVentasYPendientes() {
     html += '</tbody></table>';
     cont.innerHTML = html;
   } else {
-    // En Registro de Ventas NO aparecen las ventas de Pagos Pendientes (ni cuando están pendientes ni su fila original)
+    // Muestra ventas efectivamente cobradas y abonos, filtrando por fecha si el usuario eligió una
     const fechaSeleccionada = document.getElementById('filtro-fecha-ventas')?.value || '';
     const ventasFiltradas = ventas.filter(v => {
       if (esMetodoPagoPendiente(v.metodo_pago)) return false;
@@ -1160,13 +1287,16 @@ async function renderizarTablaVentasYPendientes() {
   }
 }
 
-// --- DASHBOARD DE INICIO (SOLO DINERO REAL COBRADO Y INGRESOS NETOS) ---
+// =============================================================================
+// SECCIÓN 7: DASHBOARD DE INICIO (KPIs, TABLA INGRESOS, GRÁFICA Y STOCK BAJO)
+// =============================================================================
+
 async function renderizarDashboardInicio(repuestos) {
   const ventas = await db.ventas.toArray();
   const gastos = await db.gastos.toArray();
   const hoyStr = obtenerFechaLocalYYYYMMDD(new Date().toISOString());
 
-  // Solo contar dinero efectivamente ingresado (excluye ventas fiadas pendientes)
+  // Filtra solo dinero real ingresado (excluye ventas fiadas aún no cobradas)
   const ingresosReales = ventas.filter(v => !esMetodoPagoPendiente(v.metodo_pago));
 
   const ingresosHoyLista = ingresosReales.filter(v => obtenerFechaLocalYYYYMMDD(v.created_at) === hoyStr);
@@ -1185,6 +1315,7 @@ async function renderizarDashboardInicio(repuestos) {
   if (gastosHoyEl) gastosHoyEl.textContent = `$${totalGastosHoy.toLocaleString('es-CO')}`;
   if (cantGastosHoyEl) cantGastosHoyEl.textContent = `${gastosHoy.length} ${gastosHoy.length === 1 ? 'gasto registrado' : 'gastos registrados'} hoy`;
 
+  // Calcula ganancia neta real del día (Cobrado hoy - Gastos hoy)
   const ingresosNetosHoy = totalVendidoHoy - totalGastosHoy;
   const ingresosHoyEl = document.getElementById('inicio-ingresos-hoy');
   if (ingresosHoyEl) {
@@ -1193,7 +1324,7 @@ async function renderizarDashboardInicio(repuestos) {
     ingresosHoyEl.style.color = ingresosNetosHoy < 0 ? 'var(--danger)' : '#0284c7';
   }
 
-  // Costo total del inventario actual (precio_compra * stock_actual)
+  // Calcula el capital invertido en bodega (precio_compra * cantidad disponible)
   const costoTotalInv = repuestos.reduce((acc, r) => {
     const cant = Math.max(0, Number(r.stock_actual || 0));
     const costo = Number(r.precio_compra || 0);
@@ -1206,7 +1337,7 @@ async function renderizarDashboardInicio(repuestos) {
   if (costoInvEl) costoInvEl.textContent = `$${costoTotalInv.toLocaleString('es-CO')}`;
   if (unidadesInvEl) unidadesInvEl.textContent = `${unidadesTotalesInv} unidades en inventario`;
 
-  // Tabla oculta de ingresos netos diarios
+  // Construye la tabla desplegable de ingresos netos agrupados por fecha
   const tablaIngresosCont = document.getElementById('contenedor-tabla-ingresos');
   if (tablaIngresosCont) {
     const resumenPorDia = {};
@@ -1255,7 +1386,7 @@ async function renderizarDashboardInicio(repuestos) {
     }
   }
 
-  // Gráfica de la semana relacionada a INGRESOS NETOS (cobrado - gastos)
+  // Dibuja la gráfica de barras de los últimos 7 días con alturas proporcionales al día de mayor ganancia
   const graficaEl = document.getElementById('inicio-grafica-semana');
   if (graficaEl) {
     const diasSemana = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
@@ -1301,7 +1432,7 @@ async function renderizarDashboardInicio(repuestos) {
     }).join('');
   }
 
-  // Productos con pocas unidades
+  // Filtra y muestra alerta para productos con 3 unidades o menos
   const pocosEl = document.getElementById('inicio-pocos-productos');
   if (pocosEl) {
     const escasos = repuestos
@@ -1328,7 +1459,10 @@ async function renderizarDashboardInicio(repuestos) {
   }
 }
 
-// --- EXPORTAR A EXCEL (.XLSX) ---
+// =============================================================================
+// SECCIÓN 8: EXPORTACIÓN A EXCEL (.XLSX) CON MÚLTIPLES HOJAS
+// =============================================================================
+
 async function exportarExcelCompleto() {
   if (typeof XLSX === 'undefined') {
     return alert('La librería de Excel aún está cargando. Verifica tu conexión la primera vez.');
@@ -1348,6 +1482,7 @@ async function exportarExcelCompleto() {
     detallesPorVenta[d.venta_id].push(`${d.cantidad}x ${mapaRep[d.repuesto_id] || 'Producto'}`);
   });
 
+  // Prepara las 4 hojas del libro de Excel: Inventario, Ventas, Pagos Pendientes y Gastos
   const hojaInventario = repuestos.map(r => ({
     'Código': r.codigo,
     'Producto': r.nombre,
@@ -1389,6 +1524,7 @@ async function exportarExcelCompleto() {
     'Monto ($)': Number(g.monto || 0)
   }));
 
+  // Crea el libro de trabajo y descarga el archivo .xlsx en el dispositivo
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(hojaInventario.length ? hojaInventario : [{ Mensaje: 'Sin datos' }]), 'Inventario');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(hojaVentas.length ? hojaVentas : [{ Mensaje: 'Sin datos' }]), 'Ventas');
@@ -1399,7 +1535,10 @@ async function exportarExcelCompleto() {
   XLSX.writeFile(wb, `Reporte_Taller_Guadanas_${fechaHoy}.xlsx`);
 }
 
-// --- INVITAR / CREAR USUARIOS EN EL EQUIPO (SOLO ADMIN) ---
+// =============================================================================
+// SECCIÓN 9: GESTIÓN DE EQUIPO, AUDITORÍA Y RENDERIZADO GENERAL
+// =============================================================================
+
 async function crearNuevoUsuario(e) {
   e.preventDefault();
   mostrarErrorCaja('usr-error', '');
@@ -1449,6 +1588,9 @@ async function crearNuevoUsuario(e) {
   }
 }
 
+/**
+ * Convierte el objeto JSON de detalle de auditoría en un texto legible para el administrador.
+ */
 function formatearDetalleLog(accion, det) {
   if (!det) return '';
   if (typeof det === 'string') return det;
@@ -1482,7 +1624,9 @@ function formatearDetalleLog(accion, det) {
   return JSON.stringify(det);
 }
 
-// --- RENDERIZADO GENERAL DE PANTALLAS ---
+/**
+ * Función maestra que actualiza todas las listas, tablas, gráficas y contadores de la aplicación.
+ */
 async function renderizarTodo() {
   const sesion = getSession();
   if (!sesion) return;
@@ -1492,10 +1636,10 @@ async function renderizarTodo() {
 
   const repuestos = await db.repuestos.filter(r => !r.deleted_at).toArray();
 
-  // 0. Dashboard Inicio
+  // 0. Actualiza el Dashboard de Inicio
   await renderizarDashboardInicio(repuestos);
 
-  // 1. Lista para VENDER
+  // 1. Actualiza la lista de productos disponibles en Punto de Venta (POS)
   const disponiblesPOS = repuestos.filter(r =>
     r.stock_actual > 0 &&
     (
@@ -1526,10 +1670,10 @@ async function renderizarTodo() {
       </div>`;
   });
 
-  // 2. Tablas de Ventas y Pagos Pendientes
+  // 2. Actualiza las tablas de Ventas y Pagos Pendientes
   await renderizarTablaVentasYPendientes();
 
-  // 3. Lista de INVENTARIO
+  // 3. Actualiza la lista de Inventario
   const invFiltrados = repuestos.filter(r => {
     const coincideTexto =
       r.nombre.toLowerCase().includes(filtroInv) ||
@@ -1574,7 +1718,7 @@ async function renderizarTodo() {
       </div>`;
   });
 
-  // 4. Lista de Gastos del Local
+  // 4. Actualiza la lista de Gastos del Local
   const gastos = await db.gastos.orderBy('created_at').reverse().toArray();
   const gastosLista = document.getElementById('gastos-lista');
   const totalGastosEl = document.getElementById('total-gastos-texto');
@@ -1598,7 +1742,7 @@ async function renderizarTodo() {
   }
   if (totalGastosEl) totalGastosEl.textContent = `Total: $${totalGastos.toLocaleString('es-CO')}`;
 
-  // 5. Cuentas del Equipo y Auditoría (Solo ADMIN)
+  // 5. Actualiza la lista de Cuentas del Equipo y Auditoría (Solo ADMIN)
   if (esAdmin) {
     const usuarios = await db.usuarios.toArray();
 
@@ -1636,7 +1780,10 @@ async function renderizarTodo() {
   }
 }
 
-// --- NAVEGACIÓN HORIZONTAL CON DEDO (SWIPE) O PUNTERO ---
+// =============================================================================
+// SECCIÓN 10: NAVEGACIÓN TÁCTIL HORIZONTAL (SWIPE CON DEDO O RATÓN)
+// =============================================================================
+
 const ORDEN_TABS = [
   { tabId: 'tab-inicio', navId: 'nav-inicio' },
   { tabId: 'tab-ventas', navId: 'nav-ventas' },
@@ -1665,11 +1812,16 @@ function cambiarTabPorDireccion(direccion) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
+/**
+ * Función autoejecutable (IIFE) que escucha deslizamientos horizontales (swipe) en pantallas táctiles,
+ * arrastres con mouse y deslizamiento del dedo sobre la barra inferior para cambiar de pestaña.
+ */
 (function inicializarGestosHorizontales() {
   let inicioX = 0;
   let inicioY = 0;
   let gestoValido = false;
 
+  // Ignora el gesto si empezó dentro de un campo de texto, botón o tabla desplazable horizontalmente
   const esElementoInteractivo = (target) => {
     if (!target) return false;
     return Boolean(
@@ -1694,11 +1846,13 @@ function cambiarTabPorDireccion(direccion) {
     const deltaX = e.changedTouches[0].clientX - inicioX;
     const deltaY = e.changedTouches[0].clientY - inicioY;
 
+    // Cambia de pestaña solo si el movimiento horizontal supera 55px y es claramente más horizontal que vertical
     if (Math.abs(deltaX) > 55 && Math.abs(deltaX) > Math.abs(deltaY) * 1.4) {
       cambiarTabPorDireccion(deltaX < 0 ? 1 : -1);
     }
   }, { passive: true });
 
+  // Soporte equivalente para arrastre con puntero en escritorio
   document.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'touch' || e.button !== 0 || esElementoInteractivo(e.target)) {
       gestoValido = false;
@@ -1721,6 +1875,7 @@ function cambiarTabPorDireccion(direccion) {
     }
   });
 
+  // Permite deslizar el dedo directamente por encima de los botones de la barra inferior
   const bottomNav = document.querySelector('.bottom-nav');
   if (bottomNav) {
     bottomNav.addEventListener('pointermove', (e) => {

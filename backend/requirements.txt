@@ -1,9 +1,13 @@
-fastapi
-uvicorn
-sqlalchemy
-psycopg[binary]
-pydantic
-passlib[bcrypt]
-bcrypt==4.0.1
-pyjwt
-python-dotenv
+# PROPÓSITO DEL ARCHIVO:
+# Lista las librerías y dependencias de Python necesarias para ejecutar el backend
+# en entornos locales o en servicios en la nube como Render.
+
+fastapi          # Framework web de alto rendimiento para construir la API REST
+uvicorn          # Servidor ASGI encargado de ejecutar la aplicación FastAPI
+sqlalchemy       # ORM para interactuar con la base de datos usando clases de Python
+psycopg[binary]  # Controlador (driver) oficial para conectar Python con PostgreSQL
+pydantic         # Validación estricta de tipos de datos y esquemas JSON
+passlib[bcrypt]  # Librería para gestionar el encriptado seguro de contraseñas
+bcrypt==4.0.1    # Implementación específica del algoritmo bcrypt compatible con passlib
+pyjwt            # Generación y decodificación de tokens de sesión JWT
+python-dotenv    # Carga variables de entorno desde el archivo .env

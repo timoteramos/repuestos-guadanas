@@ -1,4 +1,5 @@
 {
+  "_comentario_archivo": "PROPÓSITO DEL ARCHIVO: Archivo de manifiesto Web App (PWA) que define el nombre, colores, modo de pantalla completa e ícono cuando el usuario instala la aplicación en su teléfono Android/iOS o computadora.",
   "name": "Repuestos Guadañas POS",
   "short_name": "Guadañas POS",
   "description": "Sistema de inventario, ventas y auditoría offline para repuestos de guadañas",

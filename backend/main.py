@@ -1,3 +1,13 @@
+"""
+PROPÓSITO DEL ARCHIVO:
+Núcleo principal del servidor API REST construido con FastAPI para el Taller de Guadañas.
+Gestiona:
+1. Conexión a PostgreSQL (o SQLite local) y migraciones automáticas de esquema multi-tenant (multi-negocio).
+2. Modelos de datos (Usuarios, Repuestos, Ventas, Detalle de Ventas, Gastos y Auditoría).
+3. Autenticación, registro público, eliminación de cuenta e invitaciones/gestión de equipos de trabajo.
+4. Endpoints de sincronización bidireccional (/sync/push y /sync/pull) para funcionamiento offline-first.
+"""
+
 from fastapi import FastAPI, Depends, HTTPException, Header
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -24,6 +34,7 @@ import uuid
 import jwt
 from passlib.context import CryptContext
 
+# --- CONFIGURACIÓN DE BASE DE DATOS Y SEGURIDAD ---
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./guadanas.db")
 if DATABASE_URL.startswith("postgres://"):
     DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
@@ -31,15 +42,18 @@ if DATABASE_URL.startswith("postgres://"):
 SECRET_KEY = os.getenv("SECRET_KEY", "cambia-esta-clave-secreta-en-render-2026")
 ALGORITHM = "HS256"
 
+# Argumentos especiales solo si se usa SQLite local para evitar bloqueo de hilos
 connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
 engine = create_engine(DATABASE_URL, connect_args=connect_args, pool_pre_ping=True)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
+# Contexto para encriptar y verificar contraseñas con bcrypt
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 
 def a_uuid(valor) -> Optional[uuid.UUID]:
+    """Convierte de forma segura un texto o valor a objeto UUID de Python."""
     if valor is None:
         return None
     if isinstance(valor, uuid.UUID):
@@ -49,24 +63,26 @@ def a_uuid(valor) -> Optional[uuid.UUID]:
 
 # --- MODELOS DE BASE DE DATOS (COMPATIBLES CON UUID EN POSTGRESQL) ---
 class Usuario(Base):
+    """Representa a los usuarios (Administradores y Vendedores) y su pertenencia a un negocio o equipo."""
     __tablename__ = "usuarios"
     id = Column(PG_UUID(as_uuid=True), primary_key=True, index=True, default=uuid.uuid4)
-    negocio_id = Column(PG_UUID(as_uuid=True), nullable=True, index=True)
-    propio_negocio_id = Column(PG_UUID(as_uuid=True), nullable=True)
-    rol_propio = Column(String, default="ADMIN")
-    invitacion_negocio_id = Column(PG_UUID(as_uuid=True), nullable=True)
-    invitacion_rol = Column(String, nullable=True)
-    invitacion_remitente = Column(String, nullable=True)
+    negocio_id = Column(PG_UUID(as_uuid=True), nullable=True, index=True)  # Negocio activo actual
+    propio_negocio_id = Column(PG_UUID(as_uuid=True), nullable=True)       # Negocio privado original del usuario
+    rol_propio = Column(String, default="ADMIN")                           # Rol en su propio negocio
+    invitacion_negocio_id = Column(PG_UUID(as_uuid=True), nullable=True)   # ID del negocio que lo invitó
+    invitacion_rol = Column(String, nullable=True)                         # Rol ofrecido en la invitación
+    invitacion_remitente = Column(String, nullable=True)                   # Nombre de quien envió la invitación
     nombre = Column(String, nullable=False)
     email = Column(String, unique=True, index=True, nullable=False)
     password_hash = Column(String, nullable=False)
-    rol = Column(String, default="VENDEDOR")
+    rol = Column(String, default="VENDEDOR")                               # Rol actual ('ADMIN' o 'VENDEDOR')
     activo = Column(Boolean, default=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
 class Repuesto(Base):
+    """Representa los productos/repuestos del inventario de cada negocio."""
     __tablename__ = "repuestos"
     id = Column(PG_UUID(as_uuid=True), primary_key=True, index=True, default=uuid.uuid4)
     negocio_id = Column(PG_UUID(as_uuid=True), nullable=True, index=True)
@@ -74,7 +90,7 @@ class Repuesto(Base):
     nombre = Column(String, nullable=False)
     marca_compatible = Column(String, default="")
     categoria = Column(String, default="General")
-    foto = Column(String, nullable=True)
+    foto = Column(String, nullable=True)                                   # Foto codificada en Base64 o URL
     precio_compra = Column(Float, default=0.0)
     precio_venta = Column(Float, nullable=False)
     stock_actual = Column(Integer, default=0)
@@ -82,10 +98,11 @@ class Repuesto(Base):
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     updated_by = Column(PG_UUID(as_uuid=True), nullable=True)
-    deleted_at = Column(DateTime(timezone=True), nullable=True)
+    deleted_at = Column(DateTime(timezone=True), nullable=True)            # Borrado lógico (soft delete)
 
 
 class Venta(Base):
+    """Encabezado de cada venta o servicio registrado en el punto de venta."""
     __tablename__ = "ventas"
     id = Column(PG_UUID(as_uuid=True), primary_key=True, index=True, default=uuid.uuid4)
     negocio_id = Column(PG_UUID(as_uuid=True), nullable=True, index=True)
@@ -93,12 +110,13 @@ class Venta(Base):
     cliente_nombre = Column(String, default="Mostrador")
     metodo_pago = Column(String, default="Efectivo")
     total = Column(Float, nullable=False)
-    estado = Column(String, default="COMPLETADA")
+    estado = Column(String, default="COMPLETADA")                          # COMPLETADA o PENDIENTE
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
 class DetalleVenta(Base):
+    """Renglones o ítems individuales pertenecientes a una venta."""
     __tablename__ = "detalle_ventas"
     id = Column(PG_UUID(as_uuid=True), primary_key=True, index=True, default=uuid.uuid4)
     venta_id = Column(PG_UUID(as_uuid=True), ForeignKey("ventas.id"), nullable=False)
@@ -109,6 +127,7 @@ class DetalleVenta(Base):
 
 
 class Gasto(Base):
+    """Registro de salidas de dinero o gastos operativos del taller."""
     __tablename__ = "gastos"
     id = Column(PG_UUID(as_uuid=True), primary_key=True, index=True, default=uuid.uuid4)
     negocio_id = Column(PG_UUID(as_uuid=True), nullable=True, index=True)
@@ -122,6 +141,7 @@ class Gasto(Base):
 
 
 class AuditoriaLog(Base):
+    """Historial de auditoría que registra quién creó, editó o eliminó registros y cuándo."""
     __tablename__ = "auditoria_logs"
     id = Column(PG_UUID(as_uuid=True), primary_key=True, index=True, default=uuid.uuid4)
     negocio_id = Column(PG_UUID(as_uuid=True), nullable=True, index=True)
@@ -134,10 +154,15 @@ class AuditoriaLog(Base):
     fecha_hora = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
+# Crea automáticamente las tablas en la base de datos si aún no existen
 Base.metadata.create_all(bind=engine)
 
 
 def migrar_esquema_multi_tenant():
+    """
+    Verifica las columnas existentes en PostgreSQL y agrega las nuevas columnas necesarias
+    para el sistema multi-negocio e invitaciones sin perder datos previos.
+    """
     inspector = inspect(engine)
     tablas = inspector.get_table_names()
 
@@ -161,7 +186,7 @@ def migrar_esquema_multi_tenant():
             if "updated_at" not in cols_u:
                 conn.execute(text("ALTER TABLE usuarios ADD COLUMN updated_at TIMESTAMP WITH TIME ZONE"))
 
-            # Si existia la columna anterior negocio_propio_id en VARCHAR, copiar sus valores UUID validos
+            # Migra datos si existía una columna antigua llamada negocio_propio_id
             if "negocio_propio_id" in cols_u:
                 conn.execute(text("""
                     UPDATE usuarios
@@ -171,6 +196,7 @@ def migrar_esquema_multi_tenant():
                       AND negocio_propio_id ~ '^[0-9a-fA-F-]{36}$'
                 """))
 
+            # Completa valores por defecto para registros antiguos
             conn.execute(text("UPDATE usuarios SET propio_negocio_id = negocio_id WHERE propio_negocio_id IS NULL AND negocio_id IS NOT NULL"))
             conn.execute(text("UPDATE usuarios SET rol_propio = COALESCE(rol, 'ADMIN') WHERE rol_propio IS NULL"))
             conn.execute(text("UPDATE usuarios SET created_at = COALESCE(updated_at, NOW()) WHERE created_at IS NULL"))
@@ -183,14 +209,17 @@ def migrar_esquema_multi_tenant():
                 conn.execute(text("ALTER TABLE repuestos ADD COLUMN foto TEXT"))
             if "created_at" not in cols_r:
                 conn.execute(text("ALTER TABLE repuestos ADD COLUMN created_at TIMESTAMP WITH TIME ZONE"))
+            # Elimina restricción global de código único para permitir códigos repetidos entre distintos negocios
             conn.execute(text("ALTER TABLE repuestos DROP CONSTRAINT IF EXISTS repuestos_codigo_key"))
 
+        # Agrega negocio_id a las tablas transaccionales si falta
         for tabla in ["ventas", "gastos", "auditoria_logs"]:
             if tabla in tablas:
                 cols_t = {c["name"] for c in inspector.get_columns(tabla)}
                 if "negocio_id" not in cols_t:
                     conn.execute(text(f"ALTER TABLE {tabla} ADD COLUMN negocio_id UUID"))
 
+    # Asigna un UUID de negocio a usuarios huérfanos si existieran
     db = SessionLocal()
     try:
         for u in db.query(Usuario).all():
@@ -207,10 +236,13 @@ def migrar_esquema_multi_tenant():
         db.close()
 
 
+# Ejecuta la migración automática al arrancar el servidor
 migrar_esquema_multi_tenant()
 
+# Inicializa la aplicación FastAPI
 app = FastAPI(title="Taller de Guadañas API", version="4.3.0")
 
+# Configura CORS para permitir peticiones desde el frontend (PWA) alojado en cualquier dominio
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -221,6 +253,7 @@ app.add_middleware(
 
 
 def get_db():
+    """Provee una sesión de base de datos por cada solicitud HTTP."""
     db = SessionLocal()
     try:
         yield db
@@ -229,6 +262,7 @@ def get_db():
 
 
 def validar_password_segura(password: str):
+    """Valida que la contraseña contenga al menos una letra y al menos un número."""
     if not password or not re.search(r"[A-Za-zÁÉÍÓÚáéíóúÑñ]", password) or not re.search(r"[0-9]", password):
         raise HTTPException(
             status_code=400,
@@ -237,6 +271,7 @@ def validar_password_segura(password: str):
 
 
 def crear_token(usuario: Usuario) -> str:
+    """Crea un token JWT con los datos esenciales del usuario y vigencia de 30 días."""
     payload = {
         "sub": str(usuario.id),
         "negocio_id": str(usuario.negocio_id) if usuario.negocio_id else None,
@@ -249,6 +284,7 @@ def crear_token(usuario: Usuario) -> str:
 
 
 def serializar_sesion_usuario(usuario: Usuario) -> dict:
+    """Formatea los datos del usuario para enviarlos al frontend, incluyendo invitaciones pendientes."""
     invitacion = None
     if usuario.invitacion_negocio_id:
         invitacion = {
@@ -257,6 +293,7 @@ def serializar_sesion_usuario(usuario: Usuario) -> dict:
             "remitente": usuario.invitacion_remitente or "Administrador"
         }
 
+    # Determina si el usuario está trabajando actualmente en el negocio de otra persona
     en_equipo_invitado = bool(
         usuario.propio_negocio_id and usuario.negocio_id and str(usuario.negocio_id) != str(usuario.propio_negocio_id)
     )
@@ -273,6 +310,7 @@ def serializar_sesion_usuario(usuario: Usuario) -> dict:
 
 
 def get_current_user(authorization: Optional[str] = Header(None), db: Session = Depends(get_db)) -> Usuario:
+    """Verifica el encabezado Authorization Bearer y devuelve el usuario autenticado."""
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Token no proporcionado")
     token = authorization.split(" ")[1]
@@ -287,7 +325,7 @@ def get_current_user(authorization: Optional[str] = Header(None), db: Session = 
         raise HTTPException(status_code=401, detail="Token expirado o inválido")
 
 
-# --- ESQUEMAS PYDANTIC ---
+# --- ESQUEMAS PYDANTIC (VALIDACIÓN DE DATOS DE ENTRADA/SALIDA) ---
 class LoginRequest(BaseModel):
     email: str
     password: str
@@ -367,6 +405,7 @@ class AuditoriaSync(BaseModel):
 
 
 class PushPayload(BaseModel):
+    """Estructura del paquete de datos enviados desde el dispositivo local al servidor."""
     repuestos: List[RepuestoSync] = []
     eliminados: List[str] = []
     ventas: List[VentaSync] = []
@@ -374,14 +413,16 @@ class PushPayload(BaseModel):
     auditoria: List[AuditoriaSync] = []
 
 
-# --- ENDPOINTS ---
+# --- ENDPOINTS DE LA API ---
 @app.get("/health")
 def health_check():
+    """Endpoint ligero para comprobar si el servidor está en línea y responder la hora UTC."""
     return {"status": "ok", "time": datetime.now(timezone.utc).isoformat()}
 
 
 @app.post("/auth/register")
 def registrar_cuenta_administrador(req: RegistroPublicoRequest, db: Session = Depends(get_db)):
+    """Crea una nueva cuenta de Administrador con su propio espacio de negocio aislado."""
     email_limpio = req.email.strip().lower()
     if not email_limpio or "@" not in email_limpio:
         raise HTTPException(status_code=400, detail="Ingresa un correo electrónico válido.")
@@ -421,6 +462,7 @@ def registrar_cuenta_administrador(req: RegistroPublicoRequest, db: Session = De
 
 @app.post("/auth/login")
 def login(req: LoginRequest, db: Session = Depends(get_db)):
+    """Autentica a un usuario por correo y contraseña devolviendo su token JWT y perfil."""
     email_limpio = req.email.strip().lower()
     user = db.query(Usuario).filter(Usuario.email == email_limpio, Usuario.activo == True).first()
     if not user or not pwd_context.verify(req.password, user.password_hash):
@@ -436,6 +478,11 @@ def login(req: LoginRequest, db: Session = Depends(get_db)):
 @app.delete("/auth/eliminar-cuenta")
 @app.post("/auth/eliminar-cuenta")
 def eliminar_mi_cuenta(current_user: Usuario = Depends(get_current_user), db: Session = Depends(get_db)):
+    """
+    Elimina la cuenta del usuario actual.
+    Si hay otros miembros en el taller, reasigna sus registros para no perder datos compartidos.
+    Si es el único usuario del taller, borra todos los datos asociados al negocio.
+    """
     usuario_db = db.query(Usuario).filter(Usuario.id == current_user.id).first()
     if not usuario_db:
         raise HTTPException(status_code=404, detail="Cuenta no encontrada.")
@@ -470,7 +517,7 @@ def eliminar_mi_cuenta(current_user: Usuario = Depends(get_current_user), db: Se
             "mensaje": "Tu cuenta fue eliminada. Los demás administradores y toda la información del taller se conservan intactos."
         }
 
-    # Si es el último administrador único sin equipo, borrar su información
+    # Si es el último administrador único sin equipo, borrar toda su información
     for neg_id in {negocio_id_actual, negocio_propio_id}:
         if not neg_id:
             continue
@@ -495,6 +542,10 @@ def invitar_o_crear_usuario(
     current_user: Usuario = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    """
+    Permite a un ADMIN invitar a un usuario existente a su equipo o crear una cuenta nueva
+    dejándole lista la invitación para unirse al taller.
+    """
     if current_user.rol != "ADMIN":
         raise HTTPException(status_code=403, detail="Solo el Administrador puede invitar o gestionar equipo.")
 
@@ -507,6 +558,7 @@ def invitar_o_crear_usuario(
 
     existente = db.query(Usuario).filter(Usuario.email == email_limpio).first()
 
+    # Caso 1: El correo ya tiene cuenta registrada -> se envía invitación
     if existente:
         if existente.negocio_id == current_user.negocio_id and existente.activo:
             raise HTTPException(status_code=400, detail="Este usuario ya forma parte activa de tu equipo.")
@@ -520,6 +572,7 @@ def invitar_o_crear_usuario(
             "mensaje": f"Invitación enviada a {existente.nombre} ({email_limpio}). Cuando entre a su cuenta podrá aceptar o rechazar unirse a tu equipo."
         }
 
+    # Caso 2: Correo nuevo -> se crea la cuenta con su propio espacio y la invitación pendiente
     validar_password_segura(req.password or "")
     nombre_limpio = (req.nombre or "").strip() or email_limpio.split("@")[0]
 
@@ -555,6 +608,7 @@ def responder_invitacion(
     current_user: Usuario = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    """Permite al usuario aceptar (cambiando su negocio activo) o rechazar una invitación de equipo."""
     usuario_db = db.query(Usuario).filter(Usuario.id == current_user.id).first()
     if not usuario_db or not usuario_db.invitacion_negocio_id:
         raise HTTPException(status_code=400, detail="No tienes invitaciones pendientes en este momento.")
@@ -599,6 +653,7 @@ def salir_del_equipo(
     current_user: Usuario = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    """Permite a un miembro invitado abandonar el equipo y volver a su espacio privado original."""
     usuario_db = db.query(Usuario).filter(Usuario.id == current_user.id).first()
     if not usuario_db:
         raise HTTPException(status_code=404, detail="Usuario no encontrado.")
@@ -626,9 +681,14 @@ def sync_push(
     current_user: Usuario = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    """
+    Recibe los cambios pendientes desde la base de datos local (IndexedDB) del cliente
+    y los aplica en PostgreSQL respetando roles y marcas de tiempo (updated_at).
+    """
     neg_id = current_user.negocio_id
     procesados = {"repuestos": 0, "eliminados": 0, "ventas": 0, "gastos": 0, "auditoria": 0}
 
+    # 1. Procesa eliminaciones definitivas de repuestos (solo ADMIN)
     if current_user.rol == "ADMIN":
         for del_id_str in payload.eliminados:
             del_id = a_uuid(del_id_str)
@@ -638,6 +698,7 @@ def sync_push(
                 db.delete(existente)
                 procesados["eliminados"] += 1
 
+    # 2. Procesa creación o actualización de repuestos (solo gana el registro más reciente)
     for r in payload.repuestos:
         rep_id = a_uuid(r.id)
         existente = db.query(Repuesto).filter(Repuesto.id == rep_id, Repuesto.negocio_id == neg_id).first()
@@ -682,6 +743,7 @@ def sync_push(
                 existente.updated_by = current_user.id
                 procesados["repuestos"] += 1
 
+    # 3. Procesa ventas nuevas y abonos/actualizaciones de ventas existentes
     for v in payload.ventas:
         venta_id = a_uuid(v.id)
         venta_existente = db.query(Venta).filter(Venta.id == venta_id, Venta.negocio_id == neg_id).first()
@@ -710,12 +772,14 @@ def sync_push(
                         subtotal=d.subtotal,
                     )
                 )
+                # Descuenta la cantidad vendida del inventario del servidor
                 rep = db.query(Repuesto).filter(Repuesto.id == rep_det_id, Repuesto.negocio_id == neg_id).first()
                 if rep:
                     rep.stock_actual = max(0, rep.stock_actual - d.cantidad)
                     rep.updated_at = v.updated_at
             procesados["ventas"] += 1
         else:
+            # Si la venta ya existía y fue actualizada (ej. un pago pendiente saldado o abonado)
             if v.updated_at > venta_existente.updated_at:
                 venta_existente.total = v.total
                 venta_existente.estado = v.estado
@@ -742,6 +806,7 @@ def sync_push(
                             rep.updated_at = v.updated_at
                 procesados["ventas"] += 1
 
+    # 4. Procesa gastos nuevos
     for g in payload.gastos:
         gasto_id = a_uuid(g.id)
         gasto_existente = db.query(Gasto).filter(Gasto.id == gasto_id, Gasto.negocio_id == neg_id).first()
@@ -761,6 +826,7 @@ def sync_push(
             )
             procesados["gastos"] += 1
 
+    # 5. Procesa registros de auditoría
     for a in payload.auditoria:
         aud_id = a_uuid(a.id)
         if not db.query(AuditoriaLog).filter(AuditoriaLog.id == aud_id, AuditoriaLog.negocio_id == neg_id).first():
@@ -788,6 +854,10 @@ def sync_pull(
     current_user: Usuario = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    """
+    Descarga el estado actualizado de todo el negocio (usuarios, repuestos, ventas, gastos y auditoría)
+    para mantener sincronizada la base de datos local del dispositivo.
+    """
     neg_id = current_user.negocio_id
     repuestos = db.query(Repuesto).filter(Repuesto.negocio_id == neg_id).all()
     usuarios = db.query(Usuario).filter(Usuario.negocio_id == neg_id).all()
@@ -821,6 +891,7 @@ def sync_pull(
             }
         )
 
+    # Solo los administradores descargan los registros de auditoría
     logs = []
     if current_user.rol == "ADMIN":
         logs = (
@@ -846,6 +917,7 @@ def sync_pull(
                 "marca_compatible": r.marca_compatible,
                 "categoria": r.categoria,
                 "foto": r.foto,
+                # Oculta el precio de compra si el usuario no es Administrador
                 "precio_compra": float(r.precio_compra) if current_user.rol == "ADMIN" else 0.0,
                 "precio_venta": float(r.precio_venta),
                 "stock_actual": max(0, r.stock_actual),

@@ -1,3 +1,12 @@
+/*
+PROPÓSITO DEL ARCHIVO:
+Hoja de estilos principal de la aplicación "Taller de Guadañas".
+Define la paleta de colores, diseño responsivo centrado para móviles y escritorio,
+tarjetas KPI, gráfica de barras semanal, tablas adaptables, botones de acción verticales
+en el inventario y la barra de navegación inferior fija tipo aplicación móvil.
+*/
+
+/* Variables globales de color para mantener consistencia visual */
 :root {
   --primary: #16a34a;
   --primary-dark: #15803d;
@@ -10,8 +19,10 @@
   --border: #e2e8f0;
 }
 
+/* Reinicio básico de caja y tipografía nativa del sistema */
 * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
 
+/* Configuración del cuerpo evitando desbordamiento horizontal y dejando espacio para el menú inferior */
 html, body {
   max-width: 100vw;
   overflow-x: hidden;
@@ -21,9 +32,10 @@ html, body {
   padding-bottom: 72px;
 }
 
+/* Clase utilitaria para ocultar elementos dinámicamente */
 .hidden { display: none !important; }
 
-/* Barra superior */
+/* Barra superior fija con información de sesión y estado de red */
 .topbar {
   background: #0f172a; color: white; padding: 12px 16px;
   display: flex; justify-content: space-between; align-items: center;
@@ -33,10 +45,10 @@ html, body {
 .badge.online { background: #16a34a; color: white; }
 .badge.offline { background: #dc2626; color: white; }
 
-/* Contenedores y tarjetas */
+/* Contenedores principales y animación suave al cambiar de pestaña */
 .container { max-width: 720px; margin: 0 auto; padding: 16px; }
 main.container {
-  touch-action: pan-y;
+  touch-action: pan-y; /* Permite desplazamiento vertical sin bloquear gestos táctiles horizontales */
   min-height: calc(100vh - 125px);
 }
 .tab-content {
@@ -47,6 +59,7 @@ main.container {
   to { opacity: 1; transform: translateX(0); }
 }
 
+/* Tarjetas blancas con sombra sutil */
 .card {
   background: var(--card); border-radius: 12px; padding: 16px;
   box-shadow: 0 1px 3px rgba(0,0,0,0.08); margin-bottom: 14px;
@@ -57,6 +70,7 @@ label.field-label {
   margin-bottom: 4px;
 }
 
+/* Estilos uniformes para campos de formulario y botones */
 input, select, button {
   width: 100%; padding: 12px; border-radius: 8px; border: 1px solid var(--border);
   font-size: 15px; margin-bottom: 10px;
@@ -70,7 +84,7 @@ button.warning { background: var(--warning); }
 button.danger { background: var(--danger); }
 button.small { width: auto; padding: 6px 10px; font-size: 12px; margin: 0; }
 
-/* Campo de contraseña con botón Mostrar / Ocultar */
+/* Contenedor de contraseña con botón interno Mostrar / Ocultar */
 .password-wrapper {
   position: relative;
   display: flex;
@@ -112,7 +126,7 @@ button.small { width: auto; padding: 6px 10px; font-size: 12px; margin: 0; }
   margin-bottom: 10px;
 }
 
-/* Navegación inferior tipo App móvil */
+/* Barra de navegación inferior fija en 5 columnas iguales */
 .bottom-nav {
   position: fixed; bottom: 0; left: 0; right: 0; background: white;
   border-top: 1px solid var(--border);
@@ -127,7 +141,7 @@ button.small { width: auto; padding: 6px 10px; font-size: 12px; margin: 0; }
 }
 .bottom-nav button.active { color: var(--primary); font-weight: bold; }
 
-/* Dashboard Inicio: KPI y Diagrama de Barras Semanal */
+/* Banner de bienvenida y tarjetas KPI del Dashboard */
 .welcome-banner {
   background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
   color: white;
@@ -138,6 +152,8 @@ button.small { width: auto; padding: 6px 10px; font-size: 12px; margin: 0; }
 .kpi-card {
   border-left: 5px solid var(--primary);
 }
+
+/* Gráfica de barras semanal en CSS puro (7 columnas para los últimos 7 días) */
 .chart-bars {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
@@ -169,7 +185,7 @@ button.small { width: auto; padding: 6px 10px; font-size: 12px; margin: 0; }
   transition: height 0.3s ease;
 }
 .bar-fill.today {
-  background: #0f172a;
+  background: #0f172a; /* Resalta la barra del día actual en color oscuro */
 }
 .bar-day {
   font-size: 11px;
@@ -178,7 +194,7 @@ button.small { width: auto; padding: 6px 10px; font-size: 12px; margin: 0; }
   margin-top: 6px;
 }
 
-/* Listas, fotos y botones verticales en Inventario */
+/* Filas de productos, miniaturas de fotos y alertas de bajo stock */
 .item-row {
   display: flex; justify-content: space-between; align-items: flex-start;
   padding: 12px 0; border-bottom: 1px solid var(--border); gap: 10px;
@@ -192,7 +208,7 @@ button.small { width: auto; padding: 6px 10px; font-size: 12px; margin: 0; }
 }
 .stock-low { color: var(--danger); font-weight: bold; }
 
-/* Columna vertical de acciones en cada producto de Inventario */
+/* Columna vertical compacta para botones (+1, -1, Editar, Eliminar) en Inventario */
 .inv-actions-col {
   display: flex;
   flex-direction: column;
@@ -218,6 +234,7 @@ button.small { width: auto; padding: 6px 10px; font-size: 12px; margin: 0; }
   margin: 0;
 }
 
+/* Barra de botones de filtro */
 .filtros-bar {
   display: flex; gap: 6px; margin-bottom: 12px;
 }
@@ -234,7 +251,7 @@ button.small { width: auto; padding: 6px 10px; font-size: 12px; margin: 0; }
   padding: 10px; border-radius: 8px; font-size: 13px; margin-bottom: 10px;
 }
 
-/* Tablas responsivas para celular */
+/* Tablas con desplazamiento horizontal suave para pantallas pequeñas */
 .table-responsive {
   width: 100%;
   overflow-x: auto;
@@ -261,6 +278,7 @@ button.small { width: auto; padding: 6px 10px; font-size: 12px; margin: 0; }
   background: #f8fafc;
 }
 
+/* Tarjetas de historial de auditoría y gastos */
 .log-entry {
   font-size: 13px; padding: 10px; border-left: 3px solid var(--primary);
   background: #f8fafc; margin-bottom: 8px; border-radius: 6px;
