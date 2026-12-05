@@ -1888,3 +1888,31 @@ function cambiarTabPorDireccion(direccion) {
     });
   }
 })();
+// LÓGICA DEL SELECTOR CON CUADRITOS AZULES
+function abrirSelectorMetodo() {
+  const valorActual = document.getElementById("gasto-metodo").value;
+  document.querySelectorAll("#modal-selector-metodo .custom-select-option").forEach((opcion) => {
+    opcion.classList.toggle("seleccionado", opcion.dataset.valor === valorActual);
+  });
+  document.getElementById("modal-selector-metodo").classList.add("activo");
+}
+
+function elegirMetodoPago(elemento) {
+  document.querySelectorAll("#modal-selector-metodo .custom-select-option").forEach((op) => {
+    op.classList.remove("seleccionado");
+  });
+  elemento.classList.add("seleccionado");
+
+  document.getElementById("gasto-metodo").value = elemento.dataset.valor;
+  document.getElementById("texto-metodo-gasto").textContent = elemento.dataset.label;
+
+  setTimeout(() => {
+    document.getElementById("modal-selector-metodo").classList.remove("activo");
+  }, 150);
+}
+
+function cerrarSelectorMetodo(event) {
+  if (event.target.id === "modal-selector-metodo") {
+    document.getElementById("modal-selector-metodo").classList.remove("activo");
+  }
+}

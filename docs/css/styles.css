@@ -293,3 +293,107 @@ button.small { width: auto; padding: 6px 10px; font-size: 12px; margin: 0; }
   font-size: 13px; padding: 10px; border-left: 3px solid var(--danger);
   background: #f8fafc; margin-bottom: 8px; border-radius: 6px;
 }
+/* =========================================================
+   SELECTOR PERSONALIZADO CON CUADRITOS Y CHECK AZUL
+   ========================================================= */
+.custom-select-trigger {
+  width: 100%;
+  padding: 12px 14px;
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 10px;
+  font-size: 15px;
+  font-weight: 500;
+  color: #1e293b;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  cursor: pointer;
+  margin-bottom: 12px;
+  box-sizing: border-box;
+}
+
+.custom-select-trigger:active {
+  border-color: #2563eb;
+  background: #eff6ff;
+}
+
+/* Fondo oscuro del menú emergente */
+.custom-select-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.65);
+  display: none;
+  justify-content: center;
+  align-items: center;
+  z-index: 9999;
+  padding: 20px;
+}
+
+.custom-select-overlay.activo {
+  display: flex;
+}
+
+/* Caja de opciones */
+.custom-select-modal {
+  background: #1e293b;
+  color: #f8fafc;
+  width: 100%;
+  max-width: 360px;
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.4);
+}
+
+.custom-select-header {
+  padding: 14px 18px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #94a3b8;
+  border-bottom: 1px solid #334155;
+}
+
+.custom-select-option {
+  padding: 16px 18px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 17px;
+  border-bottom: 1px solid #334155;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.custom-select-option:last-child {
+  border-bottom: none;
+}
+
+.custom-select-option:active {
+  background: #334155;
+}
+
+/* Cuadrito de selección */
+.check-cuadrito {
+  width: 24px;
+  height: 24px;
+  border: 2px solid #94a3b8;
+  border-radius: 6px; /* Cuadrito con esquinas ligeramente redondeadas */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+  background: transparent;
+}
+
+/* Cuando la opción está seleccionada: cuadrito azul y flecha/chulo */
+.custom-select-option.seleccionado .check-cuadrito {
+  background: #2563eb;
+  border-color: #3b82f6;
+}
+
+.custom-select-option.seleccionado .check-cuadrito::after {
+  content: "✓";
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: bold;
+}

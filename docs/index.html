@@ -309,12 +309,12 @@ Contiene:
             </select>
             <input type="text" id="gasto-descripcion" placeholder="Descripción (ej. Recibo luz / Pago turno empleado)" required>
             <input type="number" id="gasto-monto" min="100" step="100" placeholder="Monto ($ COP)" required>
-            <select id="gasto-metodo">
-              <option value="Efectivo">Efectivo (Caja)</option>
-              <option value="Nequi">Nequi</option>
-              <option value="Daviplata">Daviplata</option>
-              <option value="Transferencia">Transferencia</option>
-            </select>
+            <!-- Selector visual con cuadritos azules -->
+           <div class="custom-select-trigger" onclick="abrirSelectorMetodo()">
+             <span id="texto-metodo-gasto">Efectivo (Caja)</span>
+             <span>▼</span>
+           </div>
+        <input type="hidden" id="gasto-metodo" value="Efectivo" />
             <button type="submit">Guardar Gasto</button>
           </form>
         </div>
@@ -327,6 +327,33 @@ Contiene:
           <div id="gastos-lista"></div>
         </div>
       </section>
+
+      <!-- Ventana emergente de Método de Pago con cuadritos -->
+<div id="modal-selector-metodo" class="custom-select-overlay" onclick="cerrarSelectorMetodo(event)">
+  <div class="custom-select-modal" onclick="event.stopPropagation()">
+    <div class="custom-select-header">Seleccione método de pago</div>
+
+    <div class="custom-select-option seleccionado" data-valor="Efectivo" data-label="Efectivo (Caja)" onclick="elegirMetodoPago(this)">
+      <span>Efectivo (Caja)</span>
+      <div class="check-cuadrito"></div>
+    </div>
+
+    <div class="custom-select-option" data-valor="Nequi" data-label="Nequi" onclick="elegirMetodoPago(this)">
+      <span>Nequi</span>
+      <div class="check-cuadrito"></div>
+    </div>
+
+    <div class="custom-select-option" data-valor="Daviplata" data-label="Daviplata" onclick="elegirMetodoPago(this)">
+      <span>Daviplata</span>
+      <div class="check-cuadrito"></div>
+    </div>
+
+    <div class="custom-select-option" data-valor="Transferencia" data-label="Transferencia" onclick="elegirMetodoPago(this)">
+      <span>Transferencia</span>
+      <div class="check-cuadrito"></div>
+    </div>
+  </div>
+</div>
 
       <!-- PESTAÑA 5: CUENTA Y ADMINISTRACIÓN -->
       <section id="tab-admin" class="tab-content hidden">
