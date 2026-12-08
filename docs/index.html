@@ -6,7 +6,6 @@
   <title>Taller de Guadañas</title>
   <link rel="manifest" href="./manifest.json">
   <meta name="theme-color" content="#16a34a">
-  <!-- Compatibilidad PWA completa en iPhone / iPad (iOS) -->
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Taller Guadañas">
@@ -19,13 +18,16 @@
 
   <!-- PANTALLA DE LOGIN Y CREACIÓN DE CUENTA NUEVA -->
   <div id="view-login" class="container" style="margin-top: 32px;">
-    <div id="box-login" class="card">
+    <div id="box-login" class="card form-compact-card">
       <h2 style="margin-top:0;">Taller de Guadañas</h2>
       <p style="color:var(--muted); font-size:14px;">Inicia sesión con tu cuenta para gestionar tu inventario y ventas en línea o sin internet.</p>
       <form onsubmit="iniciarSesion(event)">
-        <input type="email" id="login-email" placeholder="Correo electrónico" required>
+        <label class="field-label" for="login-email">Correo electrónico registrado</label>
+        <input type="email" id="login-email" placeholder="Ej. taller@correo.com" required>
+
+        <label class="field-label" for="login-pass">Contraseña de acceso</label>
         <div class="password-wrapper">
-          <input type="password" id="login-pass" placeholder="Contraseña" required>
+          <input type="password" id="login-pass" placeholder="Escribe tu contraseña" required>
           <button type="button" class="btn-toggle-pass" onclick="toggleVisibilidadPassword('login-pass', this)">Mostrar</button>
         </div>
         <button type="submit">Entrar al Sistema</button>
@@ -36,14 +38,19 @@
       <button type="button" class="secondary" style="margin-bottom:0;" onclick="mostrarFormularioRegistroPublico(true)">Crear Cuenta de Administrador</button>
     </div>
 
-    <div id="box-register" class="card hidden">
+    <div id="box-register" class="card form-compact-card hidden">
       <h2 style="margin-top:0;">Crear Cuenta Nueva</h2>
       <p style="color:var(--muted); font-size:13px;">Tu cuenta tendrá su propio inventario, ventas y gastos totalmente independientes y privados.</p>
       <form onsubmit="registrarCuentaNueva(event)">
-        <input type="text" id="reg-nombre" placeholder="Tu nombre o nombre del taller" required>
-        <input type="email" id="reg-email" placeholder="Correo electrónico (puede incluir números)" required>
+        <label class="field-label" for="reg-nombre">Nombre del encargado o del taller</label>
+        <input type="text" id="reg-nombre" placeholder="Ej. Taller El Motor" required>
+
+        <label class="field-label" for="reg-email">Correo electrónico para iniciar sesión</label>
+        <input type="email" id="reg-email" placeholder="Ej. micorreo@gmail.com" required>
+
+        <label class="field-label" for="reg-pass">Crea una contraseña segura</label>
         <div class="password-wrapper">
-          <input type="password" id="reg-pass" placeholder="Crea una contraseña" required>
+          <input type="password" id="reg-pass" placeholder="Letras y números" required>
           <button type="button" class="btn-toggle-pass" onclick="toggleVisibilidadPassword('reg-pass', this)">Mostrar</button>
         </div>
         <small class="pass-hint">La contraseña tiene que tener números y mínimo una letra.</small>
@@ -63,12 +70,12 @@
       </div>
       <div style="display:flex; gap:8px; align-items:center;">
         <span id="net-status" class="badge online">En línea</span>
-        <button id="btn-sync" class="small secondary" onclick="sincronizarDatos()">Sincronizar</button>
+        <button id="btn-sync" class="small secondary" onclick="sincronizarDatos(true)">Sincronizar</button>
       </div>
     </header>
 
     <div class="desktop-layout">
-      <!-- NAVEGACIÓN FIJA (BARRA INFERIOR EN CELULAR / MENÚ LATERAL EN COMPUTADOR) -->
+      <!-- NAVEGACIÓN FIJA -->
       <nav class="bottom-nav">
         <div class="sidebar-brand">
           <strong>Taller Guadañas</strong>
@@ -102,7 +109,7 @@
           <div id="banner-invitacion" class="card hidden" style="border-left: 5px solid #0284c7; background: #eff6ff;">
             <h3 style="margin-top:0; margin-bottom:6px; color:#0f172a;">Invitación a Equipo de Trabajo</h3>
             <p id="texto-invitacion" style="margin:0 0 12px 0; font-size:13.5px; color:#1e293b;"></p>
-            <div style="display:flex; gap:8px;">
+            <div class="btn-group-inline">
               <button type="button" style="margin-bottom:0;" onclick="responderInvitacionEquipo(true)">Aceptar y Unirme</button>
               <button type="button" class="secondary" style="margin-bottom:0;" onclick="responderInvitacionEquipo(false)">Rechazar</button>
             </div>
@@ -115,56 +122,53 @@
             </p>
           </div>
 
-          <button type="button" class="secondary" style="margin-bottom:14px;" onclick="abrirVistaVentasPendientes()">
-            Registro de Ventas y Pagos Pendientes
-          </button>
+          <div class="action-bar-compact">
+            <button type="button" class="secondary" style="margin-bottom:14px;" onclick="abrirVistaVentasPendientes()">
+              Registro de Ventas y Pagos Pendientes
+            </button>
+          </div>
 
-          <!-- CUADRÍCULA DE TARJETAS KPI (1 COLUMNA EN CELULAR / 2 COLUMNAS EN PC) -->
           <div class="kpi-grid">
-            <!-- NUEVO: DINERO DISPONIBLE EN CAJA (NO SE REINICIA NUNCA) -->
             <div class="card" style="border-left: 5px solid #059669; background: #f0fdf4;">
               <small style="color:#065f46; font-weight:700; text-transform:uppercase;">Dinero disponible en caja (Acumulado total)</small>
               <div id="inicio-caja-acumulada" style="font-size:28px; font-weight:800; color:#059669; margin-top:4px;">$0</div>
               <small style="color:#047857;">Saldo histórico continuo (nunca se reinicia)</small>
             </div>
 
-            <!-- NUEVO: INGRESO NETO DEL MES ACTUAL -->
             <div class="card" style="border-left: 5px solid #2563eb; background: #eff6ff;">
               <small style="color:#1e40af; font-weight:700; text-transform:uppercase;">Ingreso neto de todo el mes</small>
               <div id="inicio-ingreso-neto-mes" style="font-size:28px; font-weight:800; color:#2563eb; margin-top:4px;">$0</div>
               <small id="inicio-nombre-mes" style="color:#1d4ed8;">Ganancia neta acumulada del mes actual</small>
             </div>
 
-            <!-- DINERO COBRADO HOY -->
             <div class="card kpi-card">
               <small style="color:var(--muted); font-weight:600; text-transform:uppercase;">Dinero cobrado hoy (Ventas + Abonos)</small>
               <div id="inicio-total-hoy" style="font-size:25px; font-weight:800; color:var(--primary); margin-top:4px;">$0</div>
               <small id="inicio-cantidad-ventas-hoy" style="color:var(--muted);">0 ingresos registrados hoy</small>
             </div>
 
-            <!-- GASTOS DE HOY -->
             <div class="card" style="border-left: 5px solid var(--danger);">
               <small style="color:var(--muted); font-weight:600; text-transform:uppercase;">Total gastos de hoy</small>
               <div id="inicio-gastos-hoy" style="font-size:25px; font-weight:800; color:var(--danger); margin-top:4px;">$0</div>
               <small id="inicio-cantidad-gastos-hoy" style="color:var(--muted);">0 gastos registrados hoy</small>
             </div>
 
-            <!-- INGRESOS NETOS DE HOY -->
             <div class="card" style="border-left: 5px solid #0284c7;">
               <small style="color:var(--muted); font-weight:600; text-transform:uppercase;">Ingresos netos de hoy (Cobrado - Gastos)</small>
               <div id="inicio-ingresos-hoy" style="font-size:25px; font-weight:800; color:#0284c7; margin-top:4px;">$0</div>
               <small style="color:var(--muted);">Ganancia neta real del día actual</small>
 
-              <button type="button" id="btn-toggle-ingresos" style="margin-top:12px; margin-bottom:0; background:#0284c7;" onclick="toggleTablaIngresos()">
-                Ingresos
-              </button>
+              <div class="action-bar-compact" style="margin-top:12px;">
+                <button type="button" id="btn-toggle-ingresos" style="margin-bottom:0; background:#0284c7;" onclick="toggleTablaIngresos()">
+                  Ingresos
+                </button>
+              </div>
 
               <div id="box-tabla-ingresos" class="hidden" style="margin-top:12px;">
                 <div id="contenedor-tabla-ingresos" class="table-responsive"></div>
               </div>
             </div>
 
-            <!-- COSTO TOTAL DEL INVENTARIO (ADMIN) -->
             <div class="card admin-only" style="border-left: 5px solid #7c3aed;">
               <small style="color:var(--muted); font-weight:600; text-transform:uppercase;">Costo total del inventario actual</small>
               <div id="inicio-costo-inventario" style="font-size:25px; font-weight:800; color:#7c3aed; margin-top:4px;">$0</div>
@@ -187,24 +191,27 @@
 
         <!-- VENTANA DEDICADA: REGISTRO DE VENTAS Y PAGOS PENDIENTES -->
         <section id="tab-ventas-pendientes" class="tab-content hidden">
-          <div style="margin-bottom:12px;">
+          <div class="action-bar-compact" style="margin-bottom:12px;">
             <button type="button" class="secondary" style="margin-bottom:0;" onclick="volverAInicio()">← Volver a Inicio</button>
           </div>
 
           <div class="card">
             <h3 style="margin-top:0;">Registro de Ventas y Pagos Pendientes</h3>
-            <div class="filtros-bar">
+            <div class="filtros-bar filtros-compact">
               <button type="button" id="btn-tabla-ventas" class="active" onclick="cambiarTablaVentas('ventas', this)">Registro de Ventas</button>
               <button type="button" id="btn-tabla-pendientes" onclick="cambiarTablaVentas('pendientes', this)">Pagos Pendientes</button>
             </div>
 
-            <div id="filtro-fecha-ventas-box" style="display:flex; gap:8px; align-items:center; margin-bottom:10px;">
-              <input type="date" id="filtro-fecha-ventas" style="margin-bottom:0; flex:1;" onchange="renderizarTablaVentasYPendientes()">
-              <button type="button" class="small secondary" onclick="limpiarFiltroFechaVentas()">Ver todas</button>
+            <div id="filtro-fecha-ventas-box" class="form-compact-inner" style="display:flex; gap:8px; align-items:center; margin-bottom:10px;">
+              <div style="flex:1;">
+                <label class="field-label" for="filtro-fecha-ventas">Filtrar por día específico</label>
+                <input type="date" id="filtro-fecha-ventas" style="margin-bottom:0;" onchange="renderizarTablaVentasYPendientes()">
+              </div>
+              <button type="button" class="small secondary" style="align-self:flex-end; height:44px;" onclick="limpiarFiltroFechaVentas()">Ver todas</button>
             </div>
 
             <!-- MODAL DE EDICIÓN DE VENTA (SOLO ADMIN) -->
-            <div id="box-editar-venta" class="card hidden" style="border: 2px solid #2563eb; background:#eff6ff; margin-bottom:12px;">
+            <div id="box-editar-venta" class="card form-compact-inner hidden" style="border: 2px solid #2563eb; background:#eff6ff; margin-bottom:12px;">
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
                 <strong style="color:#1e3a8a;">Editar Factura / Registro de Venta</strong>
                 <button type="button" class="small secondary" onclick="cerrarBoxEditarVenta()">Cerrar</button>
@@ -212,10 +219,10 @@
               <small id="edit-venta-fecha-info" style="display:block; color:#334155; margin-bottom:8px;"></small>
               <input type="hidden" id="edit-venta-id">
 
-              <label class="field-label">Nombre del Cliente</label>
+              <label class="field-label" for="edit-venta-cliente">Nombre del cliente</label>
               <input type="text" id="edit-venta-cliente" placeholder="Nombre del cliente">
 
-              <label class="field-label">Método de Pago</label>
+              <label class="field-label" for="edit-venta-metodo">Método de pago utilizado</label>
               <select id="edit-venta-metodo">
                 <option value="Efectivo">Efectivo</option>
                 <option value="Nequi">Nequi</option>
@@ -228,8 +235,11 @@
               <div id="edit-venta-items-lista" style="margin-bottom:10px;"></div>
 
               <div id="edit-venta-total-manual-box" class="hidden">
-                <label class="field-label">Valor Total de la Venta ($ COP)</label>
-                <input type="number" id="edit-venta-total-manual" min="0" step="100">
+                <label class="field-label" for="edit-venta-total-manual">Valor total de la venta ($ COP)</label>
+                <div class="money-input-wrapper">
+                  <span class="money-prefix">$</span>
+                  <input type="text" inputmode="numeric" id="edit-venta-total-manual" placeholder="0" oninput="formatearInputMoneda(this)">
+                </div>
               </div>
 
               <div style="display:flex; justify-content:space-between; align-items:center; margin:10px 0; font-size:16px;">
@@ -241,22 +251,25 @@
             </div>
 
             <!-- CAJA DE COBRO TOTAL O PARCIAL DE PAGOS PENDIENTES -->
-            <div id="box-cobro-pendiente" class="card hidden" style="border: 2px solid var(--primary); background:#f0fdf4; margin-bottom:12px;">
+            <div id="box-cobro-pendiente" class="card form-compact-inner hidden" style="border: 2px solid var(--primary); background:#f0fdf4; margin-bottom:12px;">
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
                 <strong style="color:#0f172a;">Cobrar Deuda Pendiente</strong>
                 <button type="button" class="small secondary" onclick="cerrarBoxCobroPendiente()">Cerrar</button>
               </div>
               <p id="cobro-cliente-info" style="font-size:13.5px; margin:0 0 10px 0; color:#1e293b;"></p>
 
-              <label class="field-label">¿Cómo desea pagar el cliente?</label>
+              <label class="field-label" for="cobro-tipo">¿Cómo desea pagar el cliente?</label>
               <select id="cobro-tipo" onchange="actualizarVistaTipoCobro()">
                 <option value="total">Pagar todo de una vez</option>
                 <option value="parcial">Pagar una parte (Abono)</option>
               </select>
 
               <div id="box-cobro-parcial" class="hidden">
-                <label class="field-label" for="cobro-monto-abono">Valor a pagar (Abono $ COP)</label>
-                <input type="number" id="cobro-monto-abono" min="100" step="100" placeholder="Escribe cuánto va a abonar">
+                <label class="field-label" for="cobro-monto-abono">Valor que el cliente va a abonar ($ COP)</label>
+                <div class="money-input-wrapper">
+                  <span class="money-prefix">$</span>
+                  <input type="text" inputmode="numeric" id="cobro-monto-abono" placeholder="Ej. 20.000" oninput="formatearInputMoneda(this)">
+                </div>
               </div>
 
               <button type="button" style="margin-bottom:0;" onclick="confirmarCobroPendiente()">Confirmar Pago</button>
@@ -266,65 +279,95 @@
           </div>
         </section>
 
-        <!-- PESTAÑA 2: PUNTO DE VENTA (CARRITO ARRIBA + CATÁLOGO PAGINADO DE 8 EN 8 ABAJO) -->
+        <!-- PESTAÑA 2: PUNTO DE VENTA (RECIBO DE VENTA + CATÁLOGO CON PAGINACIÓN ARRIBA) -->
         <section id="tab-ventas" class="tab-content hidden">
           <div class="pos-grid">
-            <!-- CARRITO ACTUAL PRIMERO -->
-            <div class="card">
-              <h3 style="margin-top:0;">Carrito Actual</h3>
-
-              <div style="background:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:10px; margin-bottom:12px;">
-                <strong style="display:block; font-size:13px; color:#334155; margin-bottom:6px;">+ Mano de Obra del Mecánico</strong>
-                <input type="text" id="mo-descripcion" placeholder="Descripción del trabajo (ej. Mantenimiento y carburación)" style="margin-bottom:6px;">
-                <div style="display:flex; gap:8px;">
-                  <input type="number" id="mo-precio" min="100" step="100" placeholder="Valor mano de obra ($)" style="margin-bottom:0; flex:1;">
-                  <button type="button" class="secondary" style="width:auto; margin-bottom:0; padding:0 14px;" onclick="agregarManoDeObraAlCarrito()">Agregar</button>
+            <!-- RECIBO DE VENTA ACTUAL -->
+            <div class="card recibo-card">
+              <div class="recibo-header">
+                <div>
+                  <span class="recibo-badge">RECIBO DE VENTA</span>
+                  <h3 style="margin:4px 0 2px 0; font-size:18px;">Taller de Guadañas</h3>
+                  <small id="recibo-fecha-actual" style="color:var(--muted);">Detalle de cobro al cliente</small>
+                </div>
+                <div style="text-align:right;">
+                  <small style="color:var(--muted); display:block;">Ítems</small>
+                  <strong id="recibo-cantidad-items" style="font-size:16px; color:#0f172a;">0</strong>
                 </div>
               </div>
 
-              <div id="carrito-lista"><p style="color:var(--muted);">Carrito vacío</p></div>
-              <hr>
-              <div style="display:flex; justify-content:space-between; font-size:18px; margin-bottom:10px;">
-                <span>Total a cobrar:</span>
+              <!-- BLOQUE PARA AGREGAR MANO DE OBRA -->
+              <div class="recibo-mo-box">
+                <strong style="display:block; font-size:13px; color:#0f172a; margin-bottom:8px;">+ Agregar Servicio o Mano de Obra del Mecánico</strong>
+                <label class="field-label" for="mo-descripcion">¿Qué trabajo o arreglo se realizó?</label>
+                <input type="text" id="mo-descripcion" placeholder="Ej. Mantenimiento general y carburación" style="margin-bottom:8px;">
+
+                <label class="field-label" for="mo-precio">Valor a cobrar por el servicio ($ COP)</label>
+                <div style="display:flex; gap:8px; align-items:stretch;">
+                  <div class="money-input-wrapper" style="flex:1; margin-bottom:0;">
+                    <span class="money-prefix">$</span>
+                    <input type="text" inputmode="numeric" id="mo-precio" placeholder="Ej. 25.000" style="margin-bottom:0;" oninput="formatearInputMoneda(this)">
+                  </div>
+                  <button type="button" class="secondary" style="width:auto; margin-bottom:0; padding:0 16px;" onclick="agregarManoDeObraAlCarrito()">+ Añadir</button>
+                </div>
+              </div>
+
+              <!-- DETALLE TIPO TIRILLA DE RECIBO -->
+              <div class="recibo-ticket-body">
+                <div class="recibo-columnas-head">
+                  <span>Producto / Servicio</span>
+                  <span>Subtotal</span>
+                </div>
+                <div id="carrito-lista"><p style="color:var(--muted); text-align:center; padding:12px 0; margin:0;">Aún no has agregado productos al recibo</p></div>
+              </div>
+
+              <div class="recibo-total-box">
+                <span>TOTAL A COBRAR</span>
                 <strong id="carrito-total">$0</strong>
               </div>
-              <input type="text" id="venta-cliente" placeholder="Nombre del cliente (obligatorio si es Pagos Pendientes o Crédito)">
 
-              <label class="field-label" for="venta-metodo">Medios de pago</label>
+              <!-- DATOS DEL CLIENTE Y PAGO -->
+              <label class="field-label" for="venta-cliente">Nombre del cliente (obligatorio si es Pagos Pendientes o Crédito)</label>
+              <input type="text" id="venta-cliente" placeholder="Ej. Carlos Pérez (dejar vacío si es Mostrador)">
+
+              <label class="field-label" for="venta-metodo">Forma en que paga el cliente</label>
               <select id="venta-metodo">
                 <option value="Efectivo">Efectivo</option>
                 <option value="Nequi">Nequi</option>
                 <option value="Daviplata">Daviplata</option>
                 <option value="Transferencia">Transferencia</option>
                 <option value="Credito">Crédito</option>
-                <option value="Pagos Pendientes">Pagos Pendientes</option>
+                <option value="Pagos Pendientes">Pagos Pendientes (Fiado)</option>
               </select>
-              <button onclick="confirmarVenta()">Registrar Venta</button>
+
+              <button onclick="confirmarVenta()" style="font-size:16px; padding:14px;">Finalizar y Registrar Venta</button>
             </div>
 
-            <!-- CATÁLOGO DE PRODUCTOS DESPUÉS DEL CARRITO (PAGINADO DE 8 EN 8) -->
+            <!-- CATÁLOGO DE PRODUCTOS (BUSCADOR + PAGINACIÓN ARRIBA + LISTA DE 8 EN 8) -->
             <div class="card">
-              <h3 style="margin-top:0;">Agregar Productos al Carrito</h3>
-              <input type="text" id="buscador-repuestos" placeholder="Buscar por nombre, código o marca..." oninput="cambiarPaginaPOS(1)">
-              <div id="pos-resultados"></div>
+              <h3 style="margin-top:0; margin-bottom:8px;">Buscar y Agregar Repuestos</h3>
+              <label class="field-label" for="buscador-repuestos">Escribe el nombre, código o máquina compatible</label>
+              <input type="text" id="buscador-repuestos" placeholder="Ej. Bujía, Nylon, Stihl FS120..." oninput="cambiarPaginaPOS(1)">
 
-              <!-- CONTROLES DE PAGINACIÓN (8 PRODUCTOS POR PÁGINA) -->
+              <!-- PAGINACIÓN UBICADA ANTES DE LOS PRODUCTOS PARA EVITAR SCROLL -->
               <div id="pos-paginacion" class="paginacion-bar hidden">
                 <button type="button" id="btn-pos-anterior" class="small secondary" onclick="cambiarPaginaPOS(paginaPOSActual - 1)">◀ Anterior</button>
-                <span id="pos-pagina-info" style="font-size:13px; font-weight:600; color:#334155;">Página 1 de 1</span>
+                <span id="pos-pagina-info" style="font-size:13px; font-weight:700; color:#334155;">Página 1 de 1</span>
                 <button type="button" id="btn-pos-siguiente" class="small" onclick="cambiarPaginaPOS(paginaPOSActual + 1)">Siguiente ▶</button>
               </div>
+
+              <div id="pos-resultados"></div>
             </div>
           </div>
         </section>
 
         <!-- PESTAÑA 3: INVENTARIO -->
         <section id="tab-inventario" class="tab-content hidden">
-          <div class="admin-only" style="margin-bottom: 12px;">
+          <div class="admin-only action-bar-compact" style="margin-bottom: 12px;">
             <button id="btn-toggle-registro" onclick="abrirNuevoProducto()">+ Registrar Producto en Inventario</button>
           </div>
 
-          <div id="card-registro-producto" class="card admin-only hidden">
+          <div id="card-registro-producto" class="card form-compact-card admin-only hidden">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
               <h3 id="titulo-form-producto" style="margin:0;">Registrar Producto</h3>
               <button type="button" class="small secondary" onclick="cerrarFormularioProducto()">Cerrar</button>
@@ -332,26 +375,45 @@
 
             <form id="form-producto" onsubmit="guardarRepuesto(event)">
               <input type="hidden" id="rep-edit-id" value="">
-              <input type="text" id="rep-codigo" placeholder="Código / Referencia (ej. BUJ-01)" oninput="verificarCodigoExistente()" required>
+
+              <label class="field-label" for="rep-codigo">Código o referencia del repuesto</label>
+              <input type="text" id="rep-codigo" placeholder="Ej. BUJ-01 o 12345" oninput="verificarCodigoExistente()" required>
 
               <div id="aviso-producto-existente" class="aviso-existente hidden">
                 <div id="texto-producto-existente" style="margin-bottom:6px;"></div>
                 <button type="button" class="small" onclick="rellenarProductoExistente()">Rellenar datos anteriores y sumar cantidad</button>
               </div>
 
-              <input type="text" id="rep-nombre" placeholder="Nombre del producto (ej. Carrete Nylon)" required>
-              <input type="text" id="rep-marca" placeholder="Compatible con (ej. Stihl FS120/220, Husqvarna)">
-              <input type="number" id="rep-compra" placeholder="Precio de compra (Costo)" required>
-              <input type="number" id="rep-venta" placeholder="Precio de venta al público" required>
-              <input type="number" id="rep-stock" placeholder="Cantidad" min="0" required>
+              <label class="field-label" for="rep-nombre">Nombre del repuesto o producto</label>
+              <input type="text" id="rep-nombre" placeholder="Ej. Carrete de Nylon reforzado" required>
 
-              <!-- OPCIÓN PARA DESCONTAR EL COSTO DE COMPRA DE LA CAJA ACUMULADA -->
+              <label class="field-label" for="rep-marca">Máquinas o marcas con las que es compatible</label>
+              <input type="text" id="rep-marca" placeholder="Ej. Stihl FS120/220, Husqvarna, Universal">
+
+              <label class="field-label" for="rep-compra">Precio de compra (lo que te cuesta cada unidad)</label>
+              <div class="money-input-wrapper">
+                <span class="money-prefix">$</span>
+                <input type="text" inputmode="numeric" id="rep-compra" placeholder="Ej. 15.000" oninput="formatearInputMoneda(this); actualizarCalculoDescuentoCaja()" required>
+              </div>
+
+              <label class="field-label" for="rep-venta">Precio de venta al público (lo que paga el cliente)</label>
+              <div class="money-input-wrapper">
+                <span class="money-prefix">$</span>
+                <input type="text" inputmode="numeric" id="rep-venta" placeholder="Ej. 25.000" oninput="formatearInputMoneda(this)" required>
+              </div>
+
+              <label class="field-label" for="rep-stock">Cantidad de unidades que ingresan</label>
+              <input type="number" id="rep-stock" placeholder="Ej. 10" min="0" oninput="actualizarCalculoDescuentoCaja()" required>
+
+              <!-- OPCIÓN PARA DESCONTAR DE CAJA + RESUMEN EN TIEMPO REAL -->
               <label id="box-check-descontar-caja" class="checkbox-caja-row">
-                <input type="checkbox" id="rep-descontar-caja">
-                <span>Sacar plata de la caja (descuenta <strong>Costo × Cantidad</strong> del dinero disponible en caja)</span>
+                <input type="checkbox" id="rep-descontar-caja" onchange="actualizarCalculoDescuentoCaja()">
+                <span>Sacar plata de la caja para pagar esta compra</span>
               </label>
 
-              <label class="field-label" for="rep-foto">Foto del producto (opcional)</label>
+              <div id="preview-calculo-caja" class="caja-calculo-box hidden"></div>
+
+              <label class="field-label" for="rep-foto">Foto del repuesto (opcional)</label>
               <input type="file" id="rep-foto" accept="image/*" capture="environment" onchange="previsualizarFoto(event)">
               <div id="preview-foto-box" class="hidden" style="margin-bottom:10px; text-align:center;">
                 <img id="preview-foto-img" src="" alt="Vista previa" style="max-height:110px; border-radius:8px; border:1px solid var(--border);">
@@ -364,9 +426,10 @@
           </div>
 
           <div class="card">
-            <h3 style="margin-top:0;">Inventario Actual</h3>
-            <input type="text" id="buscador-inventario" placeholder="Filtrar inventario por nombre o código..." oninput="renderizarTodo()">
-            <div class="filtros-bar">
+            <h3 style="margin-top:0; margin-bottom:8px;">Inventario Actual</h3>
+            <label class="field-label" for="buscador-inventario">Buscar repuesto en bodega</label>
+            <input type="text" id="buscador-inventario" placeholder="Escribe nombre, código o compatibilidad..." oninput="renderizarTodo()">
+            <div class="filtros-bar filtros-compact">
               <button type="button" class="active" onclick="cambiarFiltroInventario('todos', this)">Todos</button>
               <button type="button" onclick="cambiarFiltroInventario('disponibles', this)">Con cantidad</button>
               <button type="button" onclick="cambiarFiltroInventario('agotados', this)">Agotados (0)</button>
@@ -377,17 +440,27 @@
 
         <!-- PESTAÑA 4: GASTOS DEL LOCAL -->
         <section id="tab-gastos" class="tab-content hidden">
-          <div class="card">
+          <div class="card form-compact-card">
             <h3 style="margin-top:0;">Registrar Gasto del Taller</h3>
             <form id="form-gasto" onsubmit="guardarGasto(event)">
+              <label class="field-label" for="gasto-categoria">Tipo de gasto</label>
               <select id="gasto-categoria" required>
                 <option value="Empleados">Empleados / Nómina</option>
                 <option value="Servicios">Servicios (Luz, Agua, Internet)</option>
                 <option value="Compras Local">Compras para el Taller</option>
                 <option value="Otros">Otros Gastos</option>
               </select>
-              <input type="text" id="gasto-descripcion" placeholder="Descripción (ej. Recibo luz / Pago turno empleado)" required>
-              <input type="number" id="gasto-monto" min="100" step="100" placeholder="Monto ($ COP)" required>
+
+              <label class="field-label" for="gasto-descripcion">¿En qué se gastó el dinero?</label>
+              <input type="text" id="gasto-descripcion" placeholder="Ej. Pago recibo de luz o turno de empleado" required>
+
+              <label class="field-label" for="gasto-monto">Valor del gasto ($ COP)</label>
+              <div class="money-input-wrapper">
+                <span class="money-prefix">$</span>
+                <input type="text" inputmode="numeric" id="gasto-monto" placeholder="Ej. 45.000" oninput="formatearInputMoneda(this)" required>
+              </div>
+
+              <label class="field-label">¿De dónde salió el dinero?</label>
               <div class="custom-select-trigger" onclick="abrirSelectorMetodo()">
                 <span id="texto-metodo-gasto">Efectivo (Caja)</span>
                 <span>▼</span>
@@ -408,31 +481,34 @@
 
         <!-- PESTAÑA 5: CUENTA Y ADMINISTRACIÓN -->
         <section id="tab-admin" class="tab-content hidden">
-          <div class="card">
-            <button class="secondary" style="margin-bottom:10px;" onclick="cerrarSesion()">Cerrar Sesión</button>
-            <button id="btn-salir-equipo" class="warning hidden" style="margin-bottom:10px;" onclick="salirDelEquipoInvitado()">Salir de la Invitación del Equipo</button>
-            <button class="danger" style="margin-bottom:0;" onclick="eliminarMiCuenta()">Eliminar Cuenta</button>
+          <div class="card form-compact-card">
+            <h3 style="margin-top:0;">Opciones de Sesión</h3>
+            <div class="btn-group-inline">
+              <button class="secondary" style="margin-bottom:0;" onclick="cerrarSesion()">Cerrar Sesión</button>
+              <button id="btn-salir-equipo" class="warning hidden" style="margin-bottom:0;" onclick="salirDelEquipoInvitado()">Salir del Equipo</button>
+              <button class="danger" style="margin-bottom:0;" onclick="eliminarMiCuenta()">Eliminar Cuenta</button>
+            </div>
           </div>
 
-          <!-- EXPORTAR E IMPORTAR EXCEL (.XLSX) -->
-          <div class="card admin-only">
+          <div class="card form-compact-card admin-only">
             <h3 style="margin-top:0;">Reporte e Importación en Excel (.xlsx)</h3>
             <p style="font-size:13px; color:var(--muted); margin-top:0;">
               Descarga toda tu información en Excel o sube una hoja de Excel con las columnas <strong>Código, Producto, Compatibilidad, Cantidad Actual, Precio Compra ($), Precio Venta ($)</strong> para cargar repuestos automáticamente.
             </p>
-            <button style="margin-bottom:10px;" onclick="exportarExcelCompleto()">Descargar Hoja de Excel (.xlsx)</button>
-
-            <input type="file" id="input-importar-excel" accept=".xlsx,.xls,.csv" class="hidden" onchange="importarExcelCompleto(event)">
-            <button type="button" style="margin-bottom:0; background:#0284c7;" onclick="document.getElementById('input-importar-excel').click()">
-              Subir e Insertar Hoja de Excel (.xlsx)
-            </button>
+            <div class="btn-group-inline">
+              <button style="margin-bottom:0;" onclick="exportarExcelCompleto()">Descargar Excel (.xlsx)</button>
+              <input type="file" id="input-importar-excel" accept=".xlsx,.xls,.csv" class="hidden" onchange="importarExcelCompleto(event)">
+              <button type="button" style="margin-bottom:0; background:#0284c7;" onclick="document.getElementById('input-importar-excel').click()">
+                Subir Excel (.xlsx)
+              </button>
+            </div>
           </div>
 
-          <div class="admin-only" style="margin-bottom: 14px;">
+          <div class="admin-only action-bar-compact" style="margin-bottom: 14px;">
             <button id="btn-toggle-empleado" class="secondary" style="margin-bottom:0;" onclick="toggleFormularioEmpleado()">+ Invitar / Crear Cuenta de Equipo (Admin o Vendedor)</button>
           </div>
 
-          <div id="card-crear-empleado" class="card admin-only hidden">
+          <div id="card-crear-empleado" class="card form-compact-card admin-only hidden">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
               <h3 style="margin:0;">Invitar a tu Equipo</h3>
               <button type="button" class="small secondary" onclick="toggleFormularioEmpleado(false)">Cerrar</button>
@@ -441,13 +517,20 @@
               Si el correo ya tiene cuenta, le llegará una invitación para que acepte o rechace unirse. Si es correo nuevo, se creará con su propio espacio privado y la invitación lista para aceptar.
             </p>
             <form onsubmit="crearNuevoUsuario(event)">
-              <input type="text" id="usr-nombre" placeholder="Nombre de la persona (opcional si ya tiene cuenta)">
-              <input type="email" id="usr-email" placeholder="Correo electrónico (puede incluir números)" required>
+              <label class="field-label" for="usr-nombre">Nombre de la persona</label>
+              <input type="text" id="usr-nombre" placeholder="Ej. Juan Gómez">
+
+              <label class="field-label" for="usr-email">Correo electrónico de la persona</label>
+              <input type="email" id="usr-email" placeholder="Ej. juan@gmail.com" required>
+
+              <label class="field-label" for="usr-pass">Contraseña (solo si es cuenta nueva)</label>
               <div class="password-wrapper">
-                <input type="password" id="usr-pass" placeholder="Contraseña (solo si es cuenta nueva)">
+                <input type="password" id="usr-pass" placeholder="Letras y números">
                 <button type="button" class="btn-toggle-pass" onclick="toggleVisibilidadPassword('usr-pass', this)">Mostrar</button>
               </div>
               <small class="pass-hint">Si creas cuenta nueva, la contraseña debe tener números y mínimo una letra.</small>
+
+              <label class="field-label" for="usr-rol">Permisos dentro del taller</label>
               <select id="usr-rol">
                 <option value="ADMIN">Administrador (Comparte y puede editar todo)</option>
                 <option value="VENDEDOR">Vendedor (Solo registra ventas y consulta)</option>

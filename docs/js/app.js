@@ -32,9 +32,43 @@ let clienteCobroSeleccionado = null;
 let paginaPOSActual = 1;
 const PRODUCTOS_POR_PAGINA_POS = 8;
 let ventaEnEdicion = null;
+let cajaAcumuladaActualGlobal = 0;
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').catch(console.error);
+}
+
+// =============================================================================
+// FORMATEO DE MONEDA CON PUNTOS DE MIL EN TIEMPO REAL (EJ. 5.000 / 50.000)
+// =============================================================================
+
+function formatearNumeroPuntos(valor) {
+  const num = Number(valor) || 0;
+  return num.toLocaleString('es-CO');
+}
+
+function obtenerNumeroDeInput(inputOrId) {
+  const el = typeof inputOrId === 'string' ? document.getElementById(inputOrId) : inputOrId;
+  if (!el) return 0;
+  const soloDigitos = String(el.value || '').replace(/\D/g, '');
+  return soloDigitos ? parseInt(soloDigitos, 10) : 0;
+}
+
+function formatearInputMoneda(input) {
+  const soloDigitos = String(input.value || '').replace(/\D/g, '');
+  if (!soloDigitos) {
+    input.value = '';
+    return;
+  }
+  const numero = parseInt(soloDigitos, 10);
+  input.value = numero.toLocaleString('es-CO');
+}
+
+function establecerValorInputMoneda(inputId, valorNumerico) {
+  const el = document.getElementById(inputId);
+  if (!el) return;
+  const num = Math.round(Number(valorNumerico) || 0);
+  el.value = num > 0 ? num.toLocaleString('es-CO') : '';
 }
 
 function actualizarEstadoRed() {
@@ -57,7 +91,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   if (sesion) {
     iniciarInterfaz(sesion);
     await renderizarTodo();
-    if (navigator.onLine) sincronizarDatos();
+    if (navigator.onLine) sincronizarDatos(false);
   }
 });
 
@@ -160,7 +194,7 @@ async function registrarCuentaNueva(e) {
     await limpiarBaseLocalPorCambioCuenta();
     localStorage.setItem('sesion_guadanas', JSON.stringify(data));
     iniciarInterfaz(data);
-    await sincronizarDatos();
+    await sincronizarDatos(false);
     await renderizarTodo();
   } catch (err) {
     mostrarErrorCaja('reg-error', `No se pudo crear la cuenta: ${err.message}`);
@@ -189,7 +223,7 @@ async function iniciarSesion(e) {
 
     localStorage.setItem('sesion_guadanas', JSON.stringify(data));
     iniciarInterfaz(data);
-    await sincronizarDatos();
+    await sincronizarDatos(false);
     await renderizarTodo();
   } catch (err) {
     mostrarErrorCaja('login-error', err.message);
@@ -231,7 +265,7 @@ async function responderInvitacionEquipo(aceptar) {
 
     alert(data.mensaje || (aceptar ? 'Te has unido al equipo.' : 'Invitación rechazada.'));
     iniciarInterfaz(getSession());
-    await sincronizarDatos();
+    await sincronizarDatos(false);
     await renderizarTodo();
   } catch (err) {
     alert(`Error: ${err.message}`);
@@ -267,7 +301,7 @@ async function salirDelEquipoInvitado() {
 
     alert(data.mensaje || 'Has salido del equipo. Tus datos anteriores fueron restaurados.');
     iniciarInterfaz(getSession());
-    await sincronizarDatos();
+    await sincronizarDatos(false);
     await renderizarTodo();
   } catch (err) {
     alert(`No se pudo salir del equipo: ${err.message}`);
@@ -365,10 +399,18 @@ function mostrarTab(tabId, btn) {
 
   if (tabId === 'tab-inventario') cerrarFormularioProducto();
   if (tabId === 'tab-admin') toggleFormularioEmpleado(false);
+  if (tabId === 'tab-ventas') {
+    const fechaRecibo = document.getElementById('recibo-fecha-actual');
+    if (fechaRecibo) {
+      fechaRecibo.textContent = new Date().toLocaleDateString('es-CO', {
+        weekday: 'short', day: '2-digit', month: 'short', year: 'numeric'
+      });
+    }
+  }
 }
 
 // =============================================================================
-// SECCIÓN 3: VISTAS DESPLEGABLES Y FORMULARIO DE INVENTARIO + DESCUENTO DE CAJA
+// SECCIÓN 3: INVENTARIO, CÁLCULO DE CAJA EN VIVO Y DESCUENTO AL COMPRAR
 // =============================================================================
 
 function abrirVistaVentasPendientes() {
@@ -419,14 +461,53 @@ function toggleFormularioEmpleado(forzar = null) {
   }
 }
 
+/**
+ * Muestra en tiempo real cuánto cuesta el lote completo (Precio Compra x Cantidad)
+ * y cuánto dinero quedaría disponible en caja si se descuenta ese valor.
+ */
+function actualizarCalculoDescuentoCaja() {
+  const check = document.getElementById('rep-descontar-caja');
+  const box = document.getElementById('preview-calculo-caja');
+  if (!check || !box) return;
+
+  if (!check.checked) {
+    box.classList.add('hidden');
+    return;
+  }
+
+  const precioCompra = obtenerNumeroDeInput('rep-compra');
+  const cantidad = Math.max(0, parseInt(document.getElementById('rep-stock')?.value || '0', 10) || 0);
+  const totalCompra = precioCompra * cantidad;
+  const saldoRestanteCaja = cajaAcumuladaActualGlobal - totalCompra;
+
+  box.classList.remove('hidden');
+  if (saldoRestanteCaja < 0) {
+    box.classList.add('alerta-negativa');
+  } else {
+    box.classList.remove('alerta-negativa');
+  }
+
+  const signoCajaActual = cajaAcumuladaActualGlobal < 0 ? '-' : '';
+  const signoRestante = saldoRestanteCaja < 0 ? '-' : '';
+
+  box.innerHTML = `
+    <div>• Valor total de esta compra (${cantidad} × $${formatearNumeroPuntos(precioCompra)}): <strong>$${formatearNumeroPuntos(totalCompra)}</strong></div>
+    <div>• Dinero actual en caja: <strong>${signoCajaActual}$${formatearNumeroPuntos(Math.abs(cajaAcumuladaActualGlobal))}</strong></div>
+    <div style="margin-top:4px; padding-top:4px; border-top:1px dashed currentColor;">
+      • Dinero que quedará en la caja: <strong>${signoRestante}$${formatearNumeroPuntos(Math.abs(saldoRestanteCaja))}</strong>
+    </div>
+  `;
+}
+
 function abrirNuevoProducto() {
   document.getElementById('form-producto').reset();
   document.getElementById('rep-edit-id').value = '';
   document.getElementById('titulo-form-producto').textContent = 'Registrar Producto';
   document.getElementById('btn-submit-producto').textContent = 'Guardar en Inventario';
-  document.getElementById('rep-stock').placeholder = 'Cantidad';
+  document.getElementById('rep-stock').placeholder = 'Ej. 10';
   const checkCaja = document.getElementById('rep-descontar-caja');
   if (checkCaja) checkCaja.checked = false;
+  actualizarCalculoDescuentoCaja();
   productoExistenteDetectado = null;
   document.getElementById('aviso-producto-existente').classList.add('hidden');
   limpiarFoto();
@@ -445,6 +526,8 @@ function cerrarFormularioProducto() {
   productoExistenteDetectado = null;
   const aviso = document.getElementById('aviso-producto-existente');
   if (aviso) aviso.classList.add('hidden');
+  const boxCalc = document.getElementById('preview-calculo-caja');
+  if (boxCalc) boxCalc.classList.add('hidden');
   limpiarFoto();
 }
 
@@ -459,11 +542,12 @@ async function editarProductoInventario(id) {
   document.getElementById('rep-codigo').value = p.codigo;
   document.getElementById('rep-nombre').value = p.nombre;
   document.getElementById('rep-marca').value = p.marca_compatible || '';
-  document.getElementById('rep-compra').value = p.precio_compra || 0;
-  document.getElementById('rep-venta').value = p.precio_venta || 0;
+  establecerValorInputMoneda('rep-compra', p.precio_compra || 0);
+  establecerValorInputMoneda('rep-venta', p.precio_venta || 0);
   document.getElementById('rep-stock').value = Math.max(0, p.stock_actual);
   const checkCaja = document.getElementById('rep-descontar-caja');
   if (checkCaja) checkCaja.checked = false;
+  actualizarCalculoDescuentoCaja();
 
   document.getElementById('titulo-form-producto').textContent = 'Modificar Producto';
   document.getElementById('btn-submit-producto').textContent = 'Actualizar Producto';
@@ -501,7 +585,7 @@ async function eliminarProductoDefinitivo(id) {
   });
 
   await renderizarTodo();
-  sincronizarDatos();
+  sincronizarDatos(false);
 }
 
 async function verificarCodigoExistente() {
@@ -534,11 +618,12 @@ function rellenarProductoExistente() {
 
   document.getElementById('rep-nombre').value = p.nombre || '';
   document.getElementById('rep-marca').value = p.marca_compatible || '';
-  document.getElementById('rep-compra').value = p.precio_compra || 0;
-  document.getElementById('rep-venta').value = p.precio_venta || 0;
+  establecerValorInputMoneda('rep-compra', p.precio_compra || 0);
+  establecerValorInputMoneda('rep-venta', p.precio_venta || 0);
   document.getElementById('rep-stock').value = '';
   document.getElementById('rep-stock').placeholder = `Cantidad nueva a sumar (actual: ${Math.max(0, p.stock_actual)})`;
   document.getElementById('rep-stock').focus();
+  actualizarCalculoDescuentoCaja();
 
   if (p.foto) {
     fotoBase64Actual = p.foto;
@@ -587,9 +672,6 @@ function cambiarFiltroInventario(filtro, btn) {
   renderizarTodo();
 }
 
-/**
- * Registra una salida de dinero de la caja acumulada al comprar inventario.
- */
 async function registrarSalidaCajaPorInventario(nombreProducto, cantidadComprada, precioCompra) {
   const sesion = getSession();
   if (!sesion) return;
@@ -603,7 +685,7 @@ async function registrarSalidaCajaPorInventario(nombreProducto, cantidadComprada
     id: gastoId,
     usuario_id: sesion.usuario.id,
     categoria: 'Compra Inventario',
-    descripcion: `Compra inventario: ${cantidadComprada}x ${nombreProducto} ($${Number(precioCompra).toLocaleString('es-CO')} c/u)`,
+    descripcion: `Compra inventario: ${cantidadComprada}x ${nombreProducto} ($${formatearNumeroPuntos(precioCompra)} c/u)`,
     monto: montoTotal,
     metodo_pago: 'Efectivo (Caja)',
     created_at: ahora,
@@ -628,8 +710,8 @@ async function guardarRepuesto(e) {
   const editId = document.getElementById('rep-edit-id').value;
   const codigo = document.getElementById('rep-codigo').value.trim().toUpperCase();
   const nombreProd = document.getElementById('rep-nombre').value.trim();
-  const precioCompra = parseFloat(document.getElementById('rep-compra').value) || 0;
-  const precioVenta = parseFloat(document.getElementById('rep-venta').value) || 0;
+  const precioCompra = obtenerNumeroDeInput('rep-compra');
+  const precioVenta = obtenerNumeroDeInput('rep-venta');
   const cantidadForm = Math.max(0, parseInt(document.getElementById('rep-stock').value) || 0);
   const descontarDeCaja = Boolean(document.getElementById('rep-descontar-caja')?.checked);
 
@@ -686,12 +768,9 @@ async function guardarRepuesto(e) {
   e.target.reset();
   cerrarFormularioProducto();
   await renderizarTodo();
-  sincronizarDatos();
+  sincronizarDatos(false);
 }
 
-/**
- * Incrementa (+1) o decrementa (-1) unidades y pregunta si se saca dinero de caja cuando suma (+1).
- */
 async function ajustarStockRapido(id, delta) {
   const sesion = getSession();
   if (sesion.usuario.rol !== 'ADMIN') return;
@@ -703,10 +782,14 @@ async function ajustarStockRapido(id, delta) {
 
   let descontarCaja = false;
   if (delta > 0 && Number(rep.precio_compra || 0) > 0) {
+    const costo = Number(rep.precio_compra || 0);
+    const quedaEnCaja = cajaAcumuladaActualGlobal - costo;
     descontarCaja = confirm(
-      `Vas a añadir +1 unidad de "${rep.nombre}" (Costo: $${Number(rep.precio_compra).toLocaleString('es-CO')}).\n\n` +
-      `• Presiona ACEPTAR para descontar $${Number(rep.precio_compra).toLocaleString('es-CO')} del dinero disponible en caja.\n` +
-      `• Presiona CANCELAR para añadir la unidad sin descontar dinero de la caja.`
+      `Vas a añadir +1 unidad de "${rep.nombre}".\n` +
+      `• Costo unidad: $${formatearNumeroPuntos(costo)}\n` +
+      `• Dinero actual en caja: $${formatearNumeroPuntos(cajaAcumuladaActualGlobal)}\n` +
+      `• Quedará en caja si descuentas: $${formatearNumeroPuntos(quedaEnCaja)}\n\n` +
+      `Presiona ACEPTAR para descontar de la caja, o CANCELAR para sumar sin descontar.`
     );
   }
 
@@ -724,7 +807,7 @@ async function ajustarStockRapido(id, delta) {
   }
 
   await renderizarTodo();
-  sincronizarDatos();
+  sincronizarDatos(false);
 }
 
 // =============================================================================
@@ -736,6 +819,11 @@ async function guardarGasto(e) {
   const sesion = getSession();
   if (!sesion) return;
 
+  const montoNumerico = obtenerNumeroDeInput('gasto-monto');
+  if (montoNumerico <= 0) {
+    return alert('Ingresa un valor válido mayor a $0 para el gasto.');
+  }
+
   const id = crypto.randomUUID();
   const ahora = new Date().toISOString();
   const nuevoGasto = {
@@ -743,7 +831,7 @@ async function guardarGasto(e) {
     usuario_id: sesion.usuario.id,
     categoria: document.getElementById('gasto-categoria').value,
     descripcion: document.getElementById('gasto-descripcion').value.trim(),
-    monto: parseFloat(document.getElementById('gasto-monto').value) || 0,
+    monto: montoNumerico,
     metodo_pago: document.getElementById('gasto-metodo').value,
     created_at: ahora,
     updated_at: ahora,
@@ -765,11 +853,11 @@ async function guardarGasto(e) {
 
   await renderizarTodo();
   alert('Gasto guardado correctamente.');
-  sincronizarDatos();
+  sincronizarDatos(false);
 }
 
 // =============================================================================
-// SECCIÓN 5: PUNTO DE VENTA (POS) CON PAGINACIÓN DE 8 PRODUCTOS
+// SECCIÓN 5: PUNTO DE VENTA (RECIBO DE VENTA + CATÁLOGO PAGINADO DE 8 EN 8)
 // =============================================================================
 
 function cambiarPaginaPOS(nuevaPagina) {
@@ -793,7 +881,7 @@ function agregarManoDeObraAlCarrito() {
   const descInput = document.getElementById('mo-descripcion');
   const precioInput = document.getElementById('mo-precio');
   const desc = (descInput?.value || '').trim() || 'Mano de obra mecánico';
-  const precio = parseFloat(precioInput?.value || '0');
+  const precio = obtenerNumeroDeInput(precioInput);
 
   if (!precio || precio <= 0) {
     return alert('Ingresa un valor válido para la mano de obra del mecánico.');
@@ -822,37 +910,43 @@ function quitarDelCarrito(index) {
 function renderizarCarrito() {
   const cont = document.getElementById('carrito-lista');
   const totalEl = document.getElementById('carrito-total');
+  const cantItemsEl = document.getElementById('recibo-cantidad-items');
   cont.innerHTML = '';
   let total = 0;
+  let totalUnidades = 0;
 
   if (carrito.length === 0) {
-    cont.innerHTML = '<p style="color:var(--muted);">Carrito vacío</p>';
+    cont.innerHTML = '<p style="color:var(--muted); text-align:center; padding:12px 0; margin:0;">Aún no has agregado productos al recibo</p>';
     totalEl.textContent = '$0';
+    if (cantItemsEl) cantItemsEl.textContent = '0';
     return;
   }
 
   carrito.forEach((item, idx) => {
     const subtotal = item.repuesto.precio_venta * item.cantidad;
     total += subtotal;
+    totalUnidades += item.cantidad;
     const etiquetaCant = item.esManoObra
-      ? `$${item.repuesto.precio_venta.toLocaleString('es-CO')}`
-      : `${item.cantidad} x $${item.repuesto.precio_venta.toLocaleString('es-CO')}`;
+      ? `Servicio • $${formatearNumeroPuntos(item.repuesto.precio_venta)}`
+      : `${item.cantidad} und × $${formatearNumeroPuntos(item.repuesto.precio_venta)}`;
     cont.innerHTML += `
-      <div class="item-row">
-        <div>
-          <strong>${item.repuesto.nombre}</strong> (${etiquetaCant})
+      <div class="item-row" style="padding:8px 0;">
+        <div style="flex:1; min-width:0;">
+          <strong style="display:block; font-size:13.5px;">${item.repuesto.nombre}</strong>
+          <small style="color:var(--muted);">${etiquetaCant}</small>
         </div>
-        <div>
-          <strong>$${subtotal.toLocaleString('es-CO')}</strong>
-          <button class="small danger" onclick="quitarDelCarrito(${idx})">X</button>
+        <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
+          <strong>$${formatearNumeroPuntos(subtotal)}</strong>
+          <button class="small danger" style="padding:4px 8px;" onclick="quitarDelCarrito(${idx})">X</button>
         </div>
       </div>`;
   });
-  totalEl.textContent = `$${total.toLocaleString('es-CO')}`;
+  totalEl.textContent = `$${formatearNumeroPuntos(total)}`;
+  if (cantItemsEl) cantItemsEl.textContent = String(totalUnidades);
 }
 
 async function confirmarVenta() {
-  if (carrito.length === 0) return alert('Agrega al menos un producto o mano de obra a la venta.');
+  if (carrito.length === 0) return alert('Agrega al menos un producto o mano de obra al recibo.');
   const sesion = getSession();
   const ahora = new Date().toISOString();
   const metodo = document.getElementById('venta-metodo').value;
@@ -872,7 +966,7 @@ async function confirmarVenta() {
   for (const item of carrito) {
     const subtotal = item.repuesto.precio_venta * item.cantidad;
     total += subtotal;
-    itemsTexto.push(item.esManoObra ? `${item.repuesto.nombre} ($${subtotal.toLocaleString('es-CO')})` : `${item.cantidad}x ${item.repuesto.nombre}`);
+    itemsTexto.push(item.esManoObra ? `${item.repuesto.nombre} ($${formatearNumeroPuntos(subtotal)})` : `${item.cantidad}x ${item.repuesto.nombre}`);
 
     if (!item.esManoObra && item.repuesto.id) {
       detalles.push({
@@ -924,8 +1018,8 @@ async function confirmarVenta() {
       document.getElementById('venta-cliente').value = '';
       renderizarCarrito();
       await renderizarTodo();
-      alert(`Se sumaron $${total.toLocaleString('es-CO')} a la deuda pendiente de ${deudaExistente.cliente_nombre}. Nuevo saldo pendiente: $${deudaExistente.total.toLocaleString('es-CO')}.`);
-      sincronizarDatos();
+      alert(`Se sumaron $${formatearNumeroPuntos(total)} a la deuda pendiente de ${deudaExistente.cliente_nombre}. Nuevo saldo pendiente: $${formatearNumeroPuntos(deudaExistente.total)}.`);
+      sincronizarDatos(false);
       return;
     }
   }
@@ -965,7 +1059,7 @@ async function confirmarVenta() {
   alert(esPendiente
     ? 'Registrado en Pagos Pendientes (no se suma a las ventas del día hasta que el cliente pague).'
     : 'Venta guardada exitosamente.');
-  sincronizarDatos();
+  sincronizarDatos(false);
 }
 
 // =============================================================================
@@ -1001,10 +1095,6 @@ function obtenerFechaLocalYYYYMMDD(isoString) {
   return `${year}-${month}-${day}`;
 }
 
-/**
- * Abre el editor de factura/venta (exclusivo para ADMIN) permitiendo modificar cantidades, precios,
- * cliente y método de pago, recalculando los ingresos netos de la fecha original de la venta.
- */
 async function abrirBoxEditarVenta(ventaId) {
   const sesion = getSession();
   if (sesion?.usuario?.rol !== 'ADMIN') return;
@@ -1035,7 +1125,6 @@ async function abrirBoxEditarVenta(ventaId) {
 
   const itemsCont = document.getElementById('edit-venta-items-lista');
   const manualBox = document.getElementById('edit-venta-total-manual-box');
-  const manualInput = document.getElementById('edit-venta-total-manual');
 
   if (ventaEnEdicion.detalles.length > 0) {
     manualBox.classList.add('hidden');
@@ -1050,8 +1139,11 @@ async function abrirBoxEditarVenta(ventaId) {
           </div>
           <div>
             <small style="color:var(--muted);">Precio Unitario ($)</small>
-            <input type="number" min="0" step="100" value="${d.precio_unitario}" style="margin-bottom:0;"
-              oninput="actualizarItemEdicionVenta(${idx}, 'precio_unitario', this.value)">
+            <div class="money-input-wrapper" style="margin-bottom:0;">
+              <span class="money-prefix">$</span>
+              <input type="text" inputmode="numeric" value="${formatearNumeroPuntos(d.precio_unitario)}" style="margin-bottom:0;"
+                oninput="formatearInputMoneda(this); actualizarItemEdicionVenta(${idx}, 'precio_unitario', this.value)">
+            </div>
           </div>
         </div>
       </div>
@@ -1059,10 +1151,12 @@ async function abrirBoxEditarVenta(ventaId) {
   } else {
     itemsCont.innerHTML = '';
     manualBox.classList.remove('hidden');
-    manualInput.value = Number(venta.total || 0);
+    establecerValorInputMoneda('edit-venta-total-manual', Number(venta.total || 0));
+    const manualInput = document.getElementById('edit-venta-total-manual');
     manualInput.oninput = () => {
+      formatearInputMoneda(manualInput);
       document.getElementById('edit-venta-total-preview').textContent =
-        `$${(parseFloat(manualInput.value) || 0).toLocaleString('es-CO')}`;
+        `$${formatearNumeroPuntos(obtenerNumeroDeInput(manualInput))}`;
     };
   }
 
@@ -1074,11 +1168,12 @@ async function abrirBoxEditarVenta(ventaId) {
 
 function actualizarItemEdicionVenta(idx, campo, valor) {
   if (!ventaEnEdicion || !ventaEnEdicion.detalles[idx]) return;
-  const num = parseFloat(valor) || 0;
   if (campo === 'cantidad') {
-    ventaEnEdicion.detalles[idx].cantidad = Math.max(0, Math.floor(num));
+    const num = parseInt(valor, 10) || 0;
+    ventaEnEdicion.detalles[idx].cantidad = Math.max(0, num);
   } else {
-    ventaEnEdicion.detalles[idx].precio_unitario = Math.max(0, num);
+    const soloDigitos = String(valor || '').replace(/\D/g, '');
+    ventaEnEdicion.detalles[idx].precio_unitario = soloDigitos ? parseInt(soloDigitos, 10) : 0;
   }
   ventaEnEdicion.detalles[idx].subtotal =
     ventaEnEdicion.detalles[idx].cantidad * ventaEnEdicion.detalles[idx].precio_unitario;
@@ -1091,9 +1186,9 @@ function recalcularPreviewEdicionVenta() {
   if (ventaEnEdicion.detalles.length > 0) {
     total = ventaEnEdicion.detalles.reduce((acc, d) => acc + Number(d.subtotal || 0), 0);
   } else {
-    total = parseFloat(document.getElementById('edit-venta-total-manual')?.value || '0') || 0;
+    total = obtenerNumeroDeInput('edit-venta-total-manual');
   }
-  document.getElementById('edit-venta-total-preview').textContent = `$${total.toLocaleString('es-CO')}`;
+  document.getElementById('edit-venta-total-preview').textContent = `$${formatearNumeroPuntos(total)}`;
 }
 
 function cerrarBoxEditarVenta() {
@@ -1118,7 +1213,6 @@ async function guardarEdicionVenta() {
   if (ventaEnEdicion.detalles.length > 0) {
     for (const d of ventaEnEdicion.detalles) {
       const diferenciaCant = d.cantidad - d.cantidad_original;
-      // Ajusta el stock en bodega según la diferencia entre cantidad anterior y nueva
       if (diferenciaCant !== 0 && d.repuesto_id) {
         const rep = await db.repuestos.get(d.repuesto_id);
         if (rep) {
@@ -1143,7 +1237,7 @@ async function guardarEdicionVenta() {
       });
     }
   } else {
-    nuevoTotal = Math.max(0, parseFloat(document.getElementById('edit-venta-total-manual').value) || 0);
+    nuevoTotal = obtenerNumeroDeInput('edit-venta-total-manual');
   }
 
   venta.cliente_nombre = nuevoCliente;
@@ -1163,7 +1257,7 @@ async function guardarEdicionVenta() {
   cerrarBoxEditarVenta();
   await renderizarTodo();
   alert('Factura actualizada. Los ingresos netos de la fecha original y la caja acumulada han sido recalculados.');
-  sincronizarDatos();
+  sincronizarDatos(false);
 }
 
 function abrirBoxCobroPendiente(clienteNombre, saldoTotal) {
@@ -1174,12 +1268,9 @@ function abrirBoxCobroPendiente(clienteNombre, saldoTotal) {
   const abonoInput = document.getElementById('cobro-monto-abono');
 
   if (!box || !info) return;
-  info.innerHTML = `Cliente: <strong>${clienteNombre}</strong> • Saldo pendiente actual: <strong>$${Number(saldoTotal).toLocaleString('es-CO')}</strong>`;
+  info.innerHTML = `Cliente: <strong>${clienteNombre}</strong> • Saldo pendiente actual: <strong>$${formatearNumeroPuntos(saldoTotal)}</strong>`;
   if (tipo) tipo.value = 'total';
-  if (abonoInput) {
-    abonoInput.value = '';
-    abonoInput.max = saldoTotal;
-  }
+  if (abonoInput) abonoInput.value = '';
   actualizarVistaTipoCobro();
   box.classList.remove('hidden');
   box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -1208,12 +1299,12 @@ async function confirmarCobroPendiente() {
 
   let montoPagado = saldoTotal;
   if (tipo === 'parcial') {
-    montoPagado = parseFloat(document.getElementById('cobro-monto-abono')?.value || '0');
+    montoPagado = obtenerNumeroDeInput('cobro-monto-abono');
     if (!montoPagado || montoPagado <= 0) {
       return alert('Escribe el valor que el cliente va a pagar.');
     }
     if (montoPagado > saldoTotal) {
-      return alert(`El abono no puede ser mayor al saldo pendiente ($${saldoTotal.toLocaleString('es-CO')}).`);
+      return alert(`El abono no puede ser mayor al saldo pendiente ($${formatearNumeroPuntos(saldoTotal)}).`);
     }
   }
 
@@ -1247,7 +1338,7 @@ async function confirmarCobroPendiente() {
   const ingresoId = crypto.randomUUID();
   const conceptoIngreso = saldoRestante === 0
     ? `${clienteCobroSeleccionado.nombre} (Pago total deuda pendiente)`
-    : `${clienteCobroSeleccionado.nombre} (Abono deuda pendiente — Resta $${saldoRestante.toLocaleString('es-CO')})`;
+    : `${clienteCobroSeleccionado.nombre} (Abono deuda pendiente — Resta $${formatearNumeroPuntos(saldoRestante)})`;
 
   await db.ventas.put({
     id: ingresoId,
@@ -1264,15 +1355,15 @@ async function confirmarCobroPendiente() {
   await registrarAuditoria('ventas', ingresoId, 'PAGO_PENDIENTE_COBRADO', null, {
     cliente: clienteCobroSeleccionado.nombre,
     total: montoPagado,
-    metodo: saldoRestante === 0 ? 'Pago Total Fiado' : `Abono Fiado (Resta $${saldoRestante.toLocaleString('es-CO')})`
+    metodo: saldoRestante === 0 ? 'Pago Total Fiado' : `Abono Fiado (Resta $${formatearNumeroPuntos(saldoRestante)})`
   });
 
   cerrarBoxCobroPendiente();
   await renderizarTodo();
   alert(saldoRestante === 0
-    ? `Pago total de $${montoPagado.toLocaleString('es-CO')} registrado. La deuda quedó saldada.`
-    : `Abono de $${montoPagado.toLocaleString('es-CO')} registrado en los ingresos de hoy. Saldo pendiente restante: $${saldoRestante.toLocaleString('es-CO')}.`);
-  sincronizarDatos();
+    ? `Pago total de $${formatearNumeroPuntos(montoPagado)} registrado. La deuda quedó saldada.`
+    : `Abono de $${formatearNumeroPuntos(montoPagado)} registrado en los ingresos de hoy. Saldo pendiente restante: $${formatearNumeroPuntos(saldoRestante)}.`);
+  sincronizarDatos(false);
 }
 
 async function renderizarTablaVentasYPendientes() {
@@ -1348,7 +1439,7 @@ async function renderizarTablaVentasYPendientes() {
         <tr>
           <td><strong>${c.cliente_nombre}</strong><br><small style="color:var(--muted);">${fecha}</small></td>
           <td>${itemsTxt}</td>
-          <td><strong style="color:var(--danger);">$${Number(c.total).toLocaleString('es-CO')}</strong></td>
+          <td><strong style="color:var(--danger);">$${formatearNumeroPuntos(c.total)}</strong></td>
           <td><button class="small" onclick="abrirBoxCobroPendiente('${nombreEscapado}', ${c.total})">Cobrar</button></td>
         </tr>`;
     });
@@ -1391,7 +1482,7 @@ async function renderizarTablaVentasYPendientes() {
           <td>${fecha}</td>
           <td><strong>${v.cliente_nombre}</strong><br><small>${itemsTxt}</small></td>
           <td>${v.metodo_pago}</td>
-          <td><strong>$${Number(v.total).toLocaleString('es-CO')}</strong></td>
+          <td><strong>$${formatearNumeroPuntos(v.total)}</strong></td>
           ${esAdmin ? `<td><button class="small warning" onclick="abrirBoxEditarVenta('${v.id}')">Editar</button></td>` : ''}
         </tr>`;
     });
@@ -1402,7 +1493,7 @@ async function renderizarTablaVentasYPendientes() {
 }
 
 // =============================================================================
-// SECCIÓN 7: DASHBOARD DE INICIO (CAJA ACUMULADA, NETO MES, KPIs DIARIOS Y GRÁFICA)
+// SECCIÓN 7: DASHBOARD DE INICIO
 // =============================================================================
 
 async function renderizarDashboardInicio(repuestos) {
@@ -1410,23 +1501,26 @@ async function renderizarDashboardInicio(repuestos) {
   const gastos = await db.gastos.toArray();
   const ahoraDate = new Date();
   const hoyStr = obtenerFechaLocalYYYYMMDD(ahoraDate.toISOString());
-  const mesActualPrefix = hoyStr.slice(0, 7); // YYYY-MM
+  const mesActualPrefix = hoyStr.slice(0, 7);
 
   const ingresosReales = ventas.filter(v => !esMetodoPagoPendiente(v.metodo_pago));
 
-  // 1. DINERO DISPONIBLE EN CAJA (ACUMULADO HISTÓRICO QUE NUNCA SE REINICIA)
+  // 1. DINERO DISPONIBLE EN CAJA (ACUMULADO HISTÓRICO CONTINUO)
   const totalIngresosHistorico = ingresosReales.reduce((acc, v) => acc + Number(v.total || 0), 0);
   const totalGastosHistorico = gastos.reduce((acc, g) => acc + Number(g.monto || 0), 0);
-  const cajaAcumuladaTotal = totalIngresosHistorico - totalGastosHistorico;
+  cajaAcumuladaActualGlobal = totalIngresosHistorico - totalGastosHistorico;
 
   const cajaEl = document.getElementById('inicio-caja-acumulada');
   if (cajaEl) {
-    const signo = cajaAcumuladaTotal < 0 ? '-' : '';
-    cajaEl.textContent = `${signo}$${Math.abs(cajaAcumuladaTotal).toLocaleString('es-CO')}`;
-    cajaEl.style.color = cajaAcumuladaTotal < 0 ? 'var(--danger)' : '#059669';
+    const signo = cajaAcumuladaActualGlobal < 0 ? '-' : '';
+    cajaEl.textContent = `${signo}$${formatearNumeroPuntos(Math.abs(cajaAcumuladaActualGlobal))}`;
+    cajaEl.style.color = cajaAcumuladaActualGlobal < 0 ? 'var(--danger)' : '#059669';
   }
 
-  // 2. INGRESO NETO DE TODO EL MES ACTUAL (SUMA DE GANANCIAS NETAS DIARIAS DEL MES)
+  // Actualiza también la vista previa del formulario si está abierto
+  actualizarCalculoDescuentoCaja();
+
+  // 2. INGRESO NETO DE TODO EL MES ACTUAL
   const ingresosMes = ingresosReales
     .filter(v => obtenerFechaLocalYYYYMMDD(v.created_at).startsWith(mesActualPrefix))
     .reduce((acc, v) => acc + Number(v.total || 0), 0);
@@ -1439,7 +1533,7 @@ async function renderizarDashboardInicio(repuestos) {
   const nombreMesEl = document.getElementById('inicio-nombre-mes');
   if (netoMesEl) {
     const signoMes = ingresoNetoMes < 0 ? '-' : '';
-    netoMesEl.textContent = `${signoMes}$${Math.abs(ingresoNetoMes).toLocaleString('es-CO')}`;
+    netoMesEl.textContent = `${signoMes}$${formatearNumeroPuntos(Math.abs(ingresoNetoMes))}`;
     netoMesEl.style.color = ingresoNetoMes < 0 ? 'var(--danger)' : '#2563eb';
   }
   if (nombreMesEl) {
@@ -1453,7 +1547,7 @@ async function renderizarDashboardInicio(repuestos) {
 
   const totalHoyEl = document.getElementById('inicio-total-hoy');
   const cantHoyEl = document.getElementById('inicio-cantidad-ventas-hoy');
-  if (totalHoyEl) totalHoyEl.textContent = `$${totalVendidoHoy.toLocaleString('es-CO')}`;
+  if (totalHoyEl) totalHoyEl.textContent = `$${formatearNumeroPuntos(totalVendidoHoy)}`;
   if (cantHoyEl) cantHoyEl.textContent = `${ingresosHoyLista.length} ${ingresosHoyLista.length === 1 ? 'ingreso registrado' : 'ingresos registrados'} hoy`;
 
   const gastosHoy = gastos.filter(g => obtenerFechaLocalYYYYMMDD(g.created_at) === hoyStr);
@@ -1461,14 +1555,14 @@ async function renderizarDashboardInicio(repuestos) {
 
   const gastosHoyEl = document.getElementById('inicio-gastos-hoy');
   const cantGastosHoyEl = document.getElementById('inicio-cantidad-gastos-hoy');
-  if (gastosHoyEl) gastosHoyEl.textContent = `$${totalGastosHoy.toLocaleString('es-CO')}`;
+  if (gastosHoyEl) gastosHoyEl.textContent = `$${formatearNumeroPuntos(totalGastosHoy)}`;
   if (cantGastosHoyEl) cantGastosHoyEl.textContent = `${gastosHoy.length} ${gastosHoy.length === 1 ? 'gasto registrado' : 'gastos registrados'} hoy`;
 
   const ingresosNetosHoy = totalVendidoHoy - totalGastosHoy;
   const ingresosHoyEl = document.getElementById('inicio-ingresos-hoy');
   if (ingresosHoyEl) {
     const signo = ingresosNetosHoy < 0 ? '-' : '';
-    ingresosHoyEl.textContent = `${signo}$${Math.abs(ingresosNetosHoy).toLocaleString('es-CO')}`;
+    ingresosHoyEl.textContent = `${signo}$${formatearNumeroPuntos(Math.abs(ingresosNetosHoy))}`;
     ingresosHoyEl.style.color = ingresosNetosHoy < 0 ? 'var(--danger)' : '#0284c7';
   }
 
@@ -1482,7 +1576,7 @@ async function renderizarDashboardInicio(repuestos) {
 
   const costoInvEl = document.getElementById('inicio-costo-inventario');
   const unidadesInvEl = document.getElementById('inicio-unidades-inventario');
-  if (costoInvEl) costoInvEl.textContent = `$${costoTotalInv.toLocaleString('es-CO')}`;
+  if (costoInvEl) costoInvEl.textContent = `$${formatearNumeroPuntos(costoTotalInv)}`;
   if (unidadesInvEl) unidadesInvEl.textContent = `${unidadesTotalesInv} unidades en inventario`;
 
   // 5. TABLA DESPLEGABLE DE INGRESOS NETOS POR FECHA
@@ -1525,7 +1619,7 @@ async function renderizarDashboardInicio(repuestos) {
         htmlIng += `
           <tr>
             <td><strong>${fechaFormateada}</strong></td>
-            <td style="color:${color}; font-weight:bold;">${signo}$${Math.abs(neto).toLocaleString('es-CO')}</td>
+            <td style="color:${color}; font-weight:bold;">${signo}$${formatearNumeroPuntos(Math.abs(neto))}</td>
           </tr>`;
       });
 
@@ -1681,10 +1775,6 @@ async function exportarExcelCompleto() {
   XLSX.writeFile(wb, `Reporte_Taller_Guadanas_${fechaHoy}.xlsx`);
 }
 
-/**
- * Lee un archivo Excel (.xlsx / .xls / .csv) subido por el usuario e inserta o actualiza
- * automáticamente los productos del inventario (y gastos si trae hoja Gastos).
- */
 async function importarExcelCompleto(event) {
   const archivo = event.target.files[0];
   event.target.value = '';
@@ -1746,7 +1836,6 @@ async function importarExcelCompleto(event) {
       productosInsertados++;
     }
 
-    // Si el Excel también trae una hoja "Gastos", importa los gastos nuevos
     let gastosInsertados = 0;
     const nombreHojaGastos = wb.SheetNames.find(n => n.toLowerCase().includes('gastos'));
     if (nombreHojaGastos) {
@@ -1780,7 +1869,7 @@ async function importarExcelCompleto(event) {
 
     await renderizarTodo();
     alert(`Importación completada:\n• ${productosInsertados} productos cargados al inventario.\n${gastosInsertados > 0 ? `• ${gastosInsertados} gastos cargados.\n` : ''}Sincronizando con la nube...`);
-    sincronizarDatos();
+    sincronizarDatos(false);
   } catch (err) {
     alert(`No se pudo leer el archivo de Excel: ${err.message}`);
   }
@@ -1833,7 +1922,7 @@ async function crearNuevoUsuario(e) {
     alert(data.mensaje);
     e.target.reset();
     toggleFormularioEmpleado(false);
-    await sincronizarDatos();
+    await sincronizarDatos(false);
   } catch (err) {
     mostrarErrorCaja('usr-error', `No se pudo enviar invitación: ${err.message}`);
   }
@@ -1846,7 +1935,7 @@ function formatearDetalleLog(accion, det) {
   if (accion === 'CREAR_REPUESTO' || accion === 'REINGRESO_PRODUCTO' || accion === 'MODIFICAR_PRODUCTO' || accion === 'IMPORTAR_EXCEL') {
     const cant = det.cantidad ?? det.stock ?? det.stock_actual ?? 0;
     const venta = det.venta ?? det.precio_venta ?? 0;
-    return `${det.nombre || ''} (Cód: ${det.codigo || '-'}) • Cantidad: ${cant} • Venta: $${Number(venta).toLocaleString('es-CO')}`;
+    return `${det.nombre || ''} (Cód: ${det.codigo || '-'}) • Cantidad: ${cant} • Venta: $${formatearNumeroPuntos(venta)}`;
   }
   if (accion === 'ELIMINAR_PRODUCTO') {
     return `Eliminado: ${det.nombre || ''} (Cód: ${det.codigo || '-'})`;
@@ -1865,10 +1954,10 @@ function formatearDetalleLog(accion, det) {
   ) {
     const items = Array.isArray(det.items) ? det.items.join(', ') : '';
     const metodoTxt = esMetodoPagoPendiente(det.metodo) ? 'Pagos Pendientes' : (det.metodo || '');
-    return `${items ? items + ' • ' : ''}Total: $${Number(det.total || 0).toLocaleString('es-CO')} (${metodoTxt}) • Cliente: ${det.cliente || 'Mostrador'}`;
+    return `${items ? items + ' • ' : ''}Total: $${formatearNumeroPuntos(det.total || 0)} (${metodoTxt}) • Cliente: ${det.cliente || 'Mostrador'}`;
   }
   if (accion === 'GASTO_REGISTRADO') {
-    return `${det.categoria || ''}: ${det.descripcion || ''} • -$${Number(det.monto || 0).toLocaleString('es-CO')} (${det.metodo || ''})`;
+    return `${det.categoria || ''}: ${det.descripcion || ''} • -$${formatearNumeroPuntos(det.monto || 0)} (${det.metodo || ''})`;
   }
   return JSON.stringify(det);
 }
@@ -1916,13 +2005,13 @@ async function renderizarTodo() {
           </div>
         </div>
         <div style="text-align:right; flex-shrink:0;">
-          <div><strong>$${r.precio_venta.toLocaleString('es-CO')}</strong></div>
+          <div><strong>$${formatearNumeroPuntos(r.precio_venta)}</strong></div>
           <button class="small" onclick='agregarAlCarrito(${JSON.stringify({ id: r.id, nombre: r.nombre, precio_venta: r.precio_venta, stock_actual: r.stock_actual })})'>+ Agregar</button>
         </div>
       </div>`;
   });
 
-  // Actualiza barra de paginación POS
+  // Actualiza barra de paginación POS (ubicada encima de los productos)
   const pagBar = document.getElementById('pos-paginacion');
   if (pagBar) {
     if (disponiblesPOS.length > PRODUCTOS_POR_PAGINA_POS) {
@@ -1973,8 +2062,8 @@ async function renderizarTodo() {
           <div class="item-details">
             <strong>[${r.codigo}] ${r.nombre}</strong><br>
             <small>Compatibilidad: ${r.marca_compatible || 'N/A'}</small><br>
-            <small>Venta: <strong>$${r.precio_venta.toLocaleString('es-CO')}</strong> ${esAdmin ? `| Costo: $${r.precio_compra.toLocaleString('es-CO')}` : ''}</small><br>
-            ${esAdmin ? `<small style="color:#7c3aed; font-weight:600;">Costo total (${cantSegura} und): $${costoTotalFila.toLocaleString('es-CO')}</small><br>` : ''}
+            <small>Venta: <strong>$${formatearNumeroPuntos(r.precio_venta)}</strong> ${esAdmin ? `| Costo: $${formatearNumeroPuntos(r.precio_compra)}` : ''}</small><br>
+            ${esAdmin ? `<small style="color:#7c3aed; font-weight:600;">Costo total (${cantSegura} und): $${formatearNumeroPuntos(costoTotalFila)}</small><br>` : ''}
             <small class="${cantSegura <= r.stock_minimo ? 'stock-low' : ''}">Cantidad: ${cantSegura}</small><br>
             <small style="color:var(--muted);">Ingreso: ${fechaIngreso}</small>
           </div>
@@ -1998,14 +2087,14 @@ async function renderizarTodo() {
         <div class="gasto-entry">
           <div style="display:flex; justify-content:space-between; align-items:center;">
             <strong>${g.categoria}</strong>
-            <strong style="color:var(--danger);">-$${Number(g.monto).toLocaleString('es-CO')}</strong>
+            <strong style="color:var(--danger);">-$${formatearNumeroPuntos(g.monto)}</strong>
           </div>
           <div class="log-detalle">${g.descripcion} (${g.metodo_pago})</div>
           <small style="color:var(--muted);">${fecha} • ${g.sincronizado ? '☁️ Respaldado' : '📱 Pendiente subir'}</small>
         </div>`;
     });
   }
-  if (totalGastosEl) totalGastosEl.textContent = `Total: $${totalGastos.toLocaleString('es-CO')}`;
+  if (totalGastosEl) totalGastosEl.textContent = `Total: $${formatearNumeroPuntos(totalGastos)}`;
 
   // 5. Actualiza la lista de Cuentas del Equipo y Auditoría (Solo ADMIN)
   if (esAdmin) {
@@ -2046,7 +2135,7 @@ async function renderizarTodo() {
 }
 
 // =============================================================================
-// SECCIÓN 10: NAVEGACIÓN TÁCTIL HORIZONTAL Y SELECTOR CUADRITOS AZULES
+// SECCIÓN 10: NAVEGACIÓN TÁCTIL HORIZONTAL (BLOQUEADA AL EDITAR FORMULARIOS)
 // =============================================================================
 
 const ORDEN_TABS = [
@@ -2082,13 +2171,26 @@ function cambiarTabPorDireccion(direccion) {
   let inicioY = 0;
   let gestoValido = false;
 
+  const hayFormularioAbierto = () => {
+    const idsBloqueo = [
+      'card-registro-producto',
+      'card-crear-empleado',
+      'box-editar-venta',
+      'box-cobro-pendiente'
+    ];
+    return idsBloqueo.some(id => {
+      const el = document.getElementById(id);
+      return el && !el.classList.contains('hidden');
+    });
+  };
+
   const esElementoInteractivo = (target) => {
     if (!target) return false;
-    return Boolean(target.closest('input, select, textarea, button, a, .table-responsive'));
+    return Boolean(target.closest('input, select, textarea, button, a, label, form, .table-responsive, .recibo-card'));
   };
 
   document.addEventListener('touchstart', (e) => {
-    if (e.touches.length !== 1 || esElementoInteractivo(e.target)) {
+    if (e.touches.length !== 1 || hayFormularioAbierto() || esElementoInteractivo(e.target)) {
       gestoValido = false;
       return;
     }
@@ -2098,13 +2200,13 @@ function cambiarTabPorDireccion(direccion) {
   }, { passive: true });
 
   document.addEventListener('touchend', (e) => {
-    if (!gestoValido || e.changedTouches.length !== 1) return;
+    if (!gestoValido || e.changedTouches.length !== 1 || hayFormularioAbierto()) return;
     gestoValido = false;
 
     const deltaX = e.changedTouches[0].clientX - inicioX;
     const deltaY = e.changedTouches[0].clientY - inicioY;
 
-    if (Math.abs(deltaX) > 55 && Math.abs(deltaX) > Math.abs(deltaY) * 1.4) {
+    if (Math.abs(deltaX) > 65 && Math.abs(deltaX) > Math.abs(deltaY) * 1.5) {
       cambiarTabPorDireccion(deltaX < 0 ? 1 : -1);
     }
   }, { passive: true });
