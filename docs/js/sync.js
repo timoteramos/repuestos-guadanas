@@ -2,7 +2,31 @@ const API_URL = 'https://api-repuestos-guadanas.onrender.com';
 let syncEnCurso = false;
 let syncPendienteReintento = false;
 
-async function enviarLotePush(sesion, cuerpo) {
+async function forzarCierrePorCuentaEliminada() {
+  try {
+    if (typeof limpiarBaseLocalPorCambioCuenta === 'function') {
+      await limpiarBaseLocalPorCambioCuenta();
+    } else if (typeof db !== 'undefined') {
+      await Promise.all([
+        db.usuarios.clear(),
+        db.repuestos.clear(),
+        db.repuestos_eliminados.clear(),
+        db.ventas.clear(),
+        db.detalle_ventas.clear(),
+        db.gastos.clear(),
+        db.auditoria_logs.clear()
+      ]);
+    }
+  } catch (e) {
+    console.warn('Error limpiando base local:', e);
+  }
+  localStorage.removeItem('sesion_guadanas');
+  localStorage.removeItem('ultima_sync');
+  alert('Esta cuenta ha sido eliminada. Todos los datos locales de este dispositivo fueron borrados.');
+  location.reload();
+}
+
+async function enviarLotePush(sesion, cuerpo, etiquetaPaso) {
   const controlador = new AbortController();
   const timerId = setTimeout(() => controlador.abort(), 30000);
   try {
@@ -16,11 +40,31 @@ async function enviarLotePush(sesion, cuerpo) {
       body: JSON.stringify(cuerpo)
     });
     clearTimeout(timerId);
+
+    if (res.status === 401) {
+      await forzarCierrePorCuentaEliminada();
+      throw new Error('CUENTA_ELIMINADA');
+    }
+
     if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      throw new Error(errData.detail || `Error ${res.status} al subir lote.`);
+      const textoCrudo = await res.text();
+      let detalle = `HTTP ${res.status}`;
+      try {
+        const jsonErr = JSON.parse(textoCrudo);
+        detalle = jsonErr.detail || textoCrudo;
+      } catch {
+        detalle = textoCrudo || `HTTP ${res.status}`;
+      }
+      throw new Error(`[${etiquetaPaso}] ${detalle}`);
     }
     return true;
+  } catch (err) {
+    if (err.message === 'CUENTA_ELIMINADA') throw err;
+    if (err.name === 'AbortError') {
+      throw new Error(`[${etiquetaPaso}] Tiempo de espera agotado (30s).`);
+    }
+    if (err.message.startsWith('[')) throw err;
+    throw new Error(`[${etiquetaPaso}] Error de red: ${err.message}`);
   } finally {
     clearTimeout(timerId);
   }
@@ -44,78 +88,63 @@ async function sincronizarDatos(esManual = false) {
   if (btnSync) btnSync.textContent = 'Subiendo...';
 
   try {
-    // 1. Sube repuestos pendientes de a 2 (evita paquetes pesados por las fotos en red móvil)
+    // 1. Sube repuestos pendientes de 1 en 1
     const repuestosPendientes = await db.repuestos.where('sincronizado').equals(0).toArray();
-    for (let i = 0; i < repuestosPendientes.length; i += 2) {
-      const lote = repuestosPendientes.slice(i, i + 2);
-      await enviarLotePush(sesion, {
-        repuestos: lote,
-        eliminados: [],
-        ventas: [],
-        gastos: [],
-        auditoria: []
-      });
-      await Promise.all(lote.map(r => db.repuestos.update(r.id, { sincronizado: 1 })));
+    for (const rep of repuestosPendientes) {
+      await enviarLotePush(
+        sesion,
+        { repuestos: [rep], eliminados: [], ventas: [], gastos: [], auditoria: [] },
+        `Repuesto: ${rep.nombre || rep.codigo}`
+      );
+      await db.repuestos.update(rep.id, { sincronizado: 1 });
       if (typeof renderizarTodo === 'function') await renderizarTodo();
     }
 
     // 2. Sube eliminaciones pendientes
     const eliminadosPendientes = await db.repuestos_eliminados.toArray();
     if (eliminadosPendientes.length > 0) {
-      await enviarLotePush(sesion, {
-        repuestos: [],
-        eliminados: eliminadosPendientes.map(e => e.id),
-        ventas: [],
-        gastos: [],
-        auditoria: []
-      });
+      await enviarLotePush(
+        sesion,
+        { repuestos: [], eliminados: eliminadosPendientes.map(e => e.id), ventas: [], gastos: [], auditoria: [] },
+        'Productos eliminados'
+      );
       await db.repuestos_eliminados.bulkDelete(eliminadosPendientes.map(e => e.id));
     }
 
-    // 3. Sube ventas pendientes de a 3
+    // 3. Sube ventas pendientes de 1 en 1
     const ventasPendientes = await db.ventas.where('sincronizado').equals(0).toArray();
     for (const v of ventasPendientes) {
       v.detalles = await db.detalle_ventas.where('venta_id').equals(v.id).toArray();
-    }
-    for (let i = 0; i < ventasPendientes.length; i += 3) {
-      const lote = ventasPendientes.slice(i, i + 3);
-      await enviarLotePush(sesion, {
-        repuestos: [],
-        eliminados: [],
-        ventas: lote,
-        gastos: [],
-        auditoria: []
-      });
-      await Promise.all(lote.map(v => db.ventas.update(v.id, { sincronizado: 1 })));
+      await enviarLotePush(
+        sesion,
+        { repuestos: [], eliminados: [], ventas: [v], gastos: [], auditoria: [] },
+        `Venta cliente: ${v.cliente_nombre || 'Mostrador'} ($${v.total})`
+      );
+      await db.ventas.update(v.id, { sincronizado: 1 });
       if (typeof renderizarTodo === 'function') await renderizarTodo();
     }
 
-    // 4. Sube gastos pendientes de a 5
+    // 4. Sube gastos pendientes de 1 en 1
     const gastosPendientes = await db.gastos.where('sincronizado').equals(0).toArray();
-    for (let i = 0; i < gastosPendientes.length; i += 5) {
-      const lote = gastosPendientes.slice(i, i + 5);
-      await enviarLotePush(sesion, {
-        repuestos: [],
-        eliminados: [],
-        ventas: [],
-        gastos: lote,
-        auditoria: []
-      });
-      await Promise.all(lote.map(g => db.gastos.update(g.id, { sincronizado: 1 })));
+    for (const g of gastosPendientes) {
+      await enviarLotePush(
+        sesion,
+        { repuestos: [], eliminados: [], ventas: [], gastos: [g], auditoria: [] },
+        `Gasto: ${g.descripcion || g.categoria} ($${g.monto})`
+      );
+      await db.gastos.update(g.id, { sincronizado: 1 });
       if (typeof renderizarTodo === 'function') await renderizarTodo();
     }
 
-    // 5. Sube registros de auditoría pendientes de a 10
+    // 5. Sube auditoría pendiente de a 5
     const logsPendientes = await db.auditoria_logs.where('sincronizado').equals(0).toArray();
-    for (let i = 0; i < logsPendientes.length; i += 10) {
-      const lote = logsPendientes.slice(i, i + 10);
-      await enviarLotePush(sesion, {
-        repuestos: [],
-        eliminados: [],
-        ventas: [],
-        gastos: [],
-        auditoria: lote
-      });
+    for (let i = 0; i < logsPendientes.length; i += 5) {
+      const lote = logsPendientes.slice(i, i + 5);
+      await enviarLotePush(
+        sesion,
+        { repuestos: [], eliminados: [], ventas: [], gastos: [], auditoria: lote },
+        `Auditoría (${lote.length} registros)`
+      );
       await Promise.all(lote.map(l => db.auditoria_logs.update(l.id, { sincronizado: 1 })));
       if (typeof renderizarTodo === 'function') await renderizarTodo();
     }
@@ -130,9 +159,14 @@ async function sincronizarDatos(esManual = false) {
     });
     clearTimeout(timerPull);
 
+    if (resPull.status === 401) {
+      await forzarCierrePorCuentaEliminada();
+      return;
+    }
+
     if (!resPull.ok) {
-      const errPull = await resPull.json().catch(() => ({}));
-      throw new Error(errPull.detail || `Error ${resPull.status} al descargar datos del servidor.`);
+      const errPull = await resPull.text();
+      throw new Error(`[Descarga PULL HTTP ${resPull.status}] ${errPull}`);
     }
 
     const data = await resPull.json();
@@ -181,12 +215,10 @@ async function sincronizarDatos(esManual = false) {
       alert('Sincronización completada correctamente. Todos los datos están respaldados en la nube.');
     }
   } catch (err) {
+    if (err.message === 'CUENTA_ELIMINADA') return;
     console.warn('Error en sincronización:', err);
     if (esManual) {
-      const msg = err.name === 'AbortError'
-        ? 'La conexión tardó demasiado. Presiona "Sincronizar" nuevamente para continuar desde el lote pendiente.'
-        : `No se pudo sincronizar con el servidor: ${err.message}`;
-      alert(msg);
+      alert(`Falla exacta detectada:\n\n${err.message}`);
     }
   } finally {
     syncEnCurso = false;
