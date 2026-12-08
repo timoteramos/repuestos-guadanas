@@ -8,7 +8,7 @@ import traceback
 from fastapi import FastAPI, Depends, HTTPException, Header, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, str
 from sqlalchemy import (
     create_engine,
     Column,
@@ -242,18 +242,18 @@ def obtener_usuario_actual(
 # ==============================================================================
 class RegisterRequest(BaseModel):
     nombre: str
-    email: EmailStr
+    email: str
     password: str
 
 
 class LoginRequest(BaseModel):
-    email: EmailStr
+    email: str
     password: str
 
 
 class InvitarUsuarioRequest(BaseModel):
     nombre: Optional[str] = ""
-    email: EmailStr
+    email: str
     password: Optional[str] = ""
     rol: str = "VENDEDOR"
 
