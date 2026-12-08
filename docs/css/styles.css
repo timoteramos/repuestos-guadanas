@@ -661,3 +661,33 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   font-size: 16px;
   font-weight: bold;
 }
+/* Separación de botones en celular y escritorio */
+.btn-group-inline {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.btn-group-inline > button {
+  margin-bottom: 0 !important;
+}
+
+.inv-actions-col {
+  gap: 8px;
+}
+
+.inv-qty-row {
+  gap: 6px;
+}
+
+.filtros-bar {
+  gap: 8px;
+}
+
+@media (min-width: 900px) {
+  .btn-group-inline {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+}

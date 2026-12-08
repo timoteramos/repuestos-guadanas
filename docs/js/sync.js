@@ -2,10 +2,30 @@ const API_URL = 'https://api-repuestos-guadanas.onrender.com';
 let syncEnCurso = false;
 let syncPendienteReintento = false;
 
-/**
- * Ejecuta el ciclo de sincronización (PUSH inmediato -> PULL en segundo plano).
- * @param {boolean} esManual Indica si el usuario pulsó el botón "Sincronizar".
- */
+async function enviarLotePush(sesion, cuerpo) {
+  const controlador = new AbortController();
+  const timerId = setTimeout(() => controlador.abort(), 30000);
+  try {
+    const res = await fetch(`${API_URL}/sync/push`, {
+      method: 'POST',
+      signal: controlador.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${sesion.access_token}`
+      },
+      body: JSON.stringify(cuerpo)
+    });
+    clearTimeout(timerId);
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.detail || `Error ${res.status} al subir lote.`);
+    }
+    return true;
+  } finally {
+    clearTimeout(timerId);
+  }
+}
+
 async function sincronizarDatos(esManual = false) {
   if (!navigator.onLine) {
     if (esManual) alert('No tienes conexión a internet. Los datos están guardados en el teléfono y subirán cuando tengas señal.');
@@ -24,77 +44,91 @@ async function sincronizarDatos(esManual = false) {
   if (btnSync) btnSync.textContent = 'Subiendo...';
 
   try {
-    // Despierta el servidor si estaba en reposo (timeout 25s)
-    const controlador = new AbortController();
-    const timerId = setTimeout(() => controlador.abort(), 25000);
-
-    // FASE 1: PUSH (Subir cambios locales pendientes al servidor)
-    const [
-      repuestosPendientes,
-      eliminadosPendientes,
-      ventasPendientes,
-      gastosPendientes,
-      logsPendientes
-    ] = await Promise.all([
-      db.repuestos.where('sincronizado').equals(0).toArray(),
-      db.repuestos_eliminados.toArray(),
-      db.ventas.where('sincronizado').equals(0).toArray(),
-      db.gastos.where('sincronizado').equals(0).toArray(),
-      db.auditoria_logs.where('sincronizado').equals(0).toArray()
-    ]);
-
-    for (const v of ventasPendientes) {
-      v.detalles = await db.detalle_ventas.where('venta_id').equals(v.id).toArray();
-    }
-
-    if (
-      repuestosPendientes.length > 0 ||
-      eliminadosPendientes.length > 0 ||
-      ventasPendientes.length > 0 ||
-      gastosPendientes.length > 0 ||
-      logsPendientes.length > 0
-    ) {
-      const resPush = await fetch(`${API_URL}/sync/push`, {
-        method: 'POST',
-        signal: controlador.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${sesion.access_token}`
-        },
-        body: JSON.stringify({
-          repuestos: repuestosPendientes,
-          eliminados: eliminadosPendientes.map(e => e.id),
-          ventas: ventasPendientes,
-          gastos: gastosPendientes,
-          auditoria: logsPendientes
-        })
+    // 1. Sube repuestos pendientes de a 2 (evita paquetes pesados por las fotos en red móvil)
+    const repuestosPendientes = await db.repuestos.where('sincronizado').equals(0).toArray();
+    for (let i = 0; i < repuestosPendientes.length; i += 2) {
+      const lote = repuestosPendientes.slice(i, i + 2);
+      await enviarLotePush(sesion, {
+        repuestos: lote,
+        eliminados: [],
+        ventas: [],
+        gastos: [],
+        auditoria: []
       });
-
-      if (!resPush.ok) {
-        const errData = await resPush.json().catch(() => ({}));
-        throw new Error(errData.detail || `El servidor respondió con error ${resPush.status} al subir datos.`);
-      }
-
-      await Promise.all([
-        ...repuestosPendientes.map(r => db.repuestos.update(r.id, { sincronizado: 1 })),
-        eliminadosPendientes.length > 0
-          ? db.repuestos_eliminados.bulkDelete(eliminadosPendientes.map(e => e.id))
-          : Promise.resolve(),
-        ...ventasPendientes.map(v => db.ventas.update(v.id, { sincronizado: 1 })),
-        ...gastosPendientes.map(g => db.gastos.update(g.id, { sincronizado: 1 })),
-        ...logsPendientes.map(l => db.auditoria_logs.update(l.id, { sincronizado: 1 }))
-      ]);
-
+      await Promise.all(lote.map(r => db.repuestos.update(r.id, { sincronizado: 1 })));
       if (typeof renderizarTodo === 'function') await renderizarTodo();
     }
 
-    // FASE 2: PULL (Descargar novedades del equipo)
+    // 2. Sube eliminaciones pendientes
+    const eliminadosPendientes = await db.repuestos_eliminados.toArray();
+    if (eliminadosPendientes.length > 0) {
+      await enviarLotePush(sesion, {
+        repuestos: [],
+        eliminados: eliminadosPendientes.map(e => e.id),
+        ventas: [],
+        gastos: [],
+        auditoria: []
+      });
+      await db.repuestos_eliminados.bulkDelete(eliminadosPendientes.map(e => e.id));
+    }
+
+    // 3. Sube ventas pendientes de a 3
+    const ventasPendientes = await db.ventas.where('sincronizado').equals(0).toArray();
+    for (const v of ventasPendientes) {
+      v.detalles = await db.detalle_ventas.where('venta_id').equals(v.id).toArray();
+    }
+    for (let i = 0; i < ventasPendientes.length; i += 3) {
+      const lote = ventasPendientes.slice(i, i + 3);
+      await enviarLotePush(sesion, {
+        repuestos: [],
+        eliminados: [],
+        ventas: lote,
+        gastos: [],
+        auditoria: []
+      });
+      await Promise.all(lote.map(v => db.ventas.update(v.id, { sincronizado: 1 })));
+      if (typeof renderizarTodo === 'function') await renderizarTodo();
+    }
+
+    // 4. Sube gastos pendientes de a 5
+    const gastosPendientes = await db.gastos.where('sincronizado').equals(0).toArray();
+    for (let i = 0; i < gastosPendientes.length; i += 5) {
+      const lote = gastosPendientes.slice(i, i + 5);
+      await enviarLotePush(sesion, {
+        repuestos: [],
+        eliminados: [],
+        ventas: [],
+        gastos: lote,
+        auditoria: []
+      });
+      await Promise.all(lote.map(g => db.gastos.update(g.id, { sincronizado: 1 })));
+      if (typeof renderizarTodo === 'function') await renderizarTodo();
+    }
+
+    // 5. Sube registros de auditoría pendientes de a 10
+    const logsPendientes = await db.auditoria_logs.where('sincronizado').equals(0).toArray();
+    for (let i = 0; i < logsPendientes.length; i += 10) {
+      const lote = logsPendientes.slice(i, i + 10);
+      await enviarLotePush(sesion, {
+        repuestos: [],
+        eliminados: [],
+        ventas: [],
+        gastos: [],
+        auditoria: lote
+      });
+      await Promise.all(lote.map(l => db.auditoria_logs.update(l.id, { sincronizado: 1 })));
+      if (typeof renderizarTodo === 'function') await renderizarTodo();
+    }
+
+    // 6. Descarga novedades del servidor (PULL)
     if (btnSync) btnSync.textContent = 'Actualizando...';
+    const controladorPull = new AbortController();
+    const timerPull = setTimeout(() => controladorPull.abort(), 25000);
     const resPull = await fetch(`${API_URL}/sync/pull`, {
-      signal: controlador.signal,
+      signal: controladorPull.signal,
       headers: { 'Authorization': `Bearer ${sesion.access_token}` }
     });
-    clearTimeout(timerId);
+    clearTimeout(timerPull);
 
     if (!resPull.ok) {
       const errPull = await resPull.json().catch(() => ({}));
@@ -150,7 +184,7 @@ async function sincronizarDatos(esManual = false) {
     console.warn('Error en sincronización:', err);
     if (esManual) {
       const msg = err.name === 'AbortError'
-        ? 'El servidor estaba despertando y tardó más de 25 segundos. Presiona "Sincronizar" una vez más ahora que ya despertó.'
+        ? 'La conexión tardó demasiado. Presiona "Sincronizar" nuevamente para continuar desde el lote pendiente.'
         : `No se pudo sincronizar con el servidor: ${err.message}`;
       alert(msg);
     }
