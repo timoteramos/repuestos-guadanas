@@ -176,6 +176,7 @@ with engine.begin() as conn:
     conn.execute(text("ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS invitacion_remitente VARCHAR(120);"))
     conn.execute(text("ALTER TABLE repuestos ADD COLUMN IF NOT EXISTS updated_by UUID;"))
     conn.execute(text("ALTER TABLE repuestos ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;"))
+    conn.execute(text("ALTER TABLE ventas DROP CONSTRAINT IF EXISTS ventas_estado_check;"))
 
 
 # ==============================================================================
