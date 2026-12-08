@@ -760,6 +760,7 @@ def sync_push(
                 updated_at=v.updated_at,
             )
             db.add(nueva_venta)
+            db.flush()
             for d in v.detalles:
                 rep_det_id = a_uuid(d.repuesto_id)
                 db.add(
