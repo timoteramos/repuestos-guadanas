@@ -8,7 +8,7 @@ import traceback
 from fastapi import FastAPI, Depends, HTTPException, Header, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, str
+from pydantic import BaseModel
 from sqlalchemy import (
     create_engine,
     Column,
