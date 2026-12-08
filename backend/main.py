@@ -779,8 +779,9 @@ def sync_push(
                     rep.updated_at = v.updated_at
             procesados["ventas"] += 1
         else:
-            # Si la venta ya existía y fue actualizada (ej. un pago pendiente saldado o abonado)
+            # Si la venta ya existía y fue actualizada (pago pendiente saldado o edición de factura por ADMIN)
             if v.updated_at > venta_existente.updated_at:
+                venta_existente.cliente_nombre = v.cliente_nombre
                 venta_existente.total = v.total
                 venta_existente.estado = v.estado
                 venta_existente.metodo_pago = v.metodo_pago
@@ -804,6 +805,10 @@ def sync_push(
                         if rep:
                             rep.stock_actual = max(0, rep.stock_actual - d.cantidad)
                             rep.updated_at = v.updated_at
+                    else:
+                        det_existente.cantidad = d.cantidad
+                        det_existente.precio_unitario = d.precio_unitario
+                        det_existente.subtotal = d.subtotal
                 procesados["ventas"] += 1
 
     # 4. Procesa gastos nuevos

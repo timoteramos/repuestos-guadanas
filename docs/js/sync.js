@@ -1,42 +1,45 @@
-/**
- * PROPÓSITO DEL ARCHIVO:
- * Motor de sincronización bidireccional (PUSH y PULL) entre la base de datos local del navegador (IndexedDB)
- * y el servidor en la nube (FastAPI + PostgreSQL en Render).
- * Sube primero los cambios creados sin internet (sincronizado === 0) y luego descarga la información
- * más reciente del taller para mantener todos los dispositivos del equipo al día.
- */
-
-// URL base del servidor backend desplegado en Render
 const API_URL = 'https://api-repuestos-guadanas.onrender.com';
+let syncEnCurso = false;
+let syncPendienteReintento = false;
 
 /**
- * Ejecuta el ciclo completo de sincronización (Subida PUSH -> Descarga PULL).
+ * Ejecuta el ciclo de sincronización (PUSH inmediato -> PULL en segundo plano).
+ * Si no hay internet, retorna al instante sin bloquear la aplicación.
  */
 async function sincronizarDatos() {
-  // Si el dispositivo no tiene internet o no hay sesión iniciada, cancela silenciosamente
   if (!navigator.onLine) return;
   const sesion = getSession();
   if (!sesion) return;
 
+  if (syncEnCurso) {
+    syncPendienteReintento = true;
+    return;
+  }
+
+  syncEnCurso = true;
   const btnSync = document.getElementById('btn-sync');
-  if (btnSync) btnSync.textContent = 'Sincronizando...';
+  if (btnSync) btnSync.textContent = 'Subiendo...';
 
   try {
-    // =========================================================================
     // FASE 1: PUSH (Subir cambios locales pendientes al servidor)
-    // =========================================================================
-    const repuestosPendientes = await db.repuestos.where('sincronizado').equals(0).toArray();
-    const eliminadosPendientes = await db.repuestos_eliminados.toArray();
-    const ventasPendientes = await db.ventas.where('sincronizado').equals(0).toArray();
-    const gastosPendientes = await db.gastos.where('sincronizado').equals(0).toArray();
-    const logsPendientes = await db.auditoria_logs.where('sincronizado').equals(0).toArray();
+    const [
+      repuestosPendientes,
+      eliminadosPendientes,
+      ventasPendientes,
+      gastosPendientes,
+      logsPendientes
+    ] = await Promise.all([
+      db.repuestos.where('sincronizado').equals(0).toArray(),
+      db.repuestos_eliminados.toArray(),
+      db.ventas.where('sincronizado').equals(0).toArray(),
+      db.gastos.where('sincronizado').equals(0).toArray(),
+      db.auditoria_logs.where('sincronizado').equals(0).toArray()
+    ]);
 
-    // Adjunta los detalles (productos vendidos) dentro de cada venta pendiente antes de enviarla
     for (const v of ventasPendientes) {
       v.detalles = await db.detalle_ventas.where('venta_id').equals(v.id).toArray();
     }
 
-    // Solo hace la petición POST si realmente hay algún dato nuevo o modificado pendiente por subir
     if (
       repuestosPendientes.length > 0 ||
       eliminadosPendientes.length > 0 ||
@@ -59,21 +62,24 @@ async function sincronizarDatos() {
         })
       });
 
-      // Si el servidor confirmó la recepción, marca todos esos registros locales como sincronizados (1)
       if (resPush.ok) {
-        for (const r of repuestosPendientes) await db.repuestos.update(r.id, { sincronizado: 1 });
-        if (eliminadosPendientes.length > 0) {
-          await db.repuestos_eliminados.bulkDelete(eliminadosPendientes.map(e => e.id));
-        }
-        for (const v of ventasPendientes) await db.ventas.update(v.id, { sincronizado: 1 });
-        for (const g of gastosPendientes) await db.gastos.update(g.id, { sincronizado: 1 });
-        for (const l of logsPendientes) await db.auditoria_logs.update(l.id, { sincronizado: 1 });
+        await Promise.all([
+          ...repuestosPendientes.map(r => db.repuestos.update(r.id, { sincronizado: 1 })),
+          eliminadosPendientes.length > 0
+            ? db.repuestos_eliminados.bulkDelete(eliminadosPendientes.map(e => e.id))
+            : Promise.resolve(),
+          ...ventasPendientes.map(v => db.ventas.update(v.id, { sincronizado: 1 })),
+          ...gastosPendientes.map(g => db.gastos.update(g.id, { sincronizado: 1 })),
+          ...logsPendientes.map(l => db.auditoria_logs.update(l.id, { sincronizado: 1 }))
+        ]);
+
+        // Refresca la UI de inmediato para que cambie a "Respaldado" sin esperar el PULL
+        if (typeof renderizarTodo === 'function') await renderizarTodo();
       }
     }
 
-    // =========================================================================
-    // FASE 2: PULL (Descargar datos actualizados desde el servidor)
-    // =========================================================================
+    // FASE 2: PULL (Descargar novedades del equipo)
+    if (btnSync) btnSync.textContent = 'Actualizando...';
     const resPull = await fetch(`${API_URL}/sync/pull`, {
       headers: { 'Authorization': `Bearer ${sesion.access_token}` }
     });
@@ -81,7 +87,6 @@ async function sincronizarDatos() {
     if (resPull.ok) {
       const data = await resPull.json();
 
-      // Actualiza los datos del usuario actual (por ejemplo, si recibió una invitación de equipo)
       if (data.usuario_actual) {
         sesion.usuario = { ...sesion.usuario, ...data.usuario_actual };
         localStorage.setItem('sesion_guadanas', JSON.stringify(sesion));
@@ -90,10 +95,8 @@ async function sincronizarDatos() {
         }
       }
 
-      // Guarda o actualiza la lista de usuarios del equipo
       if (data.usuarios) await db.usuarios.bulkPut(data.usuarios);
 
-      // Sincroniza el inventario: elimina localmente los repuestos que otro admin borró en la nube
       if (data.repuestos) {
         const idsServidor = new Set(data.repuestos.map(r => r.id));
         const localesSincronizados = await db.repuestos.where('sincronizado').equals(1).toArray();
@@ -102,11 +105,9 @@ async function sincronizarDatos() {
             await db.repuestos.delete(loc.id);
           }
         }
-        // Inserta o actualiza los repuestos descargados marcándolos como sincronizados (1)
         await db.repuestos.bulkPut(data.repuestos.map(r => ({ ...r, sincronizado: 1 })));
       }
 
-      // Guarda ventas y sus respectivos detalles en IndexedDB
       if (data.ventas) {
         for (const v of data.ventas) {
           const { detalles, ...ventaCabecera } = v;
@@ -117,7 +118,6 @@ async function sincronizarDatos() {
         }
       }
 
-      // Guarda gastos y registros de auditoría descargados
       if (data.gastos) {
         await db.gastos.bulkPut(data.gastos.map(g => ({ ...g, sincronizado: 1 })));
       }
@@ -130,11 +130,28 @@ async function sincronizarDatos() {
   } catch (err) {
     console.warn('Sincronización en espera (modo offline):', err);
   } finally {
-    // Restaura el texto del botón y refresca toda la interfaz con los datos nuevos
+    syncEnCurso = false;
     if (btnSync) btnSync.textContent = 'Sincronizar';
-    if (typeof renderizarTodo === 'function') renderizarTodo();
+    if (typeof renderizarTodo === 'function') await renderizarTodo();
+
+    if (syncPendienteReintento) {
+      syncPendienteReintento = false;
+      sincronizarDatos();
+    }
   }
 }
 
-// Dispara automáticamente la sincronización en cuanto el dispositivo recupera conexión a internet
+// Dispara sincronización automática cuando vuelve internet o cuando el usuario regresa a la pestaña
 window.addEventListener('online', sincronizarDatos);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && navigator.onLine && getSession()) {
+    sincronizarDatos();
+  }
+});
+
+// Mantiene el servidor activo cada 4 minutos solo mientras la app esté abierta y haya internet
+setInterval(() => {
+  if (document.visibilityState === 'visible' && navigator.onLine && getSession()) {
+    fetch(`${API_URL}/health`).catch(() => {});
+  }
+}, 240000);

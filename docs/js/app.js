@@ -1,16 +1,3 @@
-/**
- * PROPÓSITO DEL ARCHIVO:
- * Controlador principal de la interfaz de usuario y lógica de negocio en el cliente (Frontend).
- * Gestiona:
- * 1. Registro del Service Worker y detección en tiempo real de conexión a internet (online/offline).
- * 2. Autenticación, registro público, invitaciones de equipo, salida de equipo y eliminación de cuenta.
- * 3. CRUD completo de inventario (crear, editar, eliminar, ajustar cantidad, compresión de fotos en Canvas y detección de códigos repetidos).
- * 4. Punto de venta (POS) con carrito, mano de obra de mecánico y acumulación/cobro parcial o total de pagos pendientes.
- * 5. Dashboard de inicio (KPIs diarios, tabla desplegable de ingresos, gráfica semanal y alertas de bajo stock).
- * 6. Exportación de reportes en Excel (.xlsx) y navegación táctil horizontal (swipe) entre pestañas.
- */
-
-// --- RESPALDO DE FUNCIONES GLOBALES DE SESIÓN Y LIMPIEZA ---
 if (typeof window.getSession !== 'function') {
   window.getSession = function () {
     const raw = localStorage.getItem('sesion_guadanas');
@@ -36,21 +23,20 @@ if (typeof window.limpiarBaseLocalPorCambioCuenta !== 'function') {
 }
 
 // --- VARIABLES DE ESTADO EN MEMORIA ---
-let carrito = [];                         // Ítems añadidos a la venta actual
-let filtroInventarioActual = 'todos';     // Filtro activo en Inventario ('todos', 'disponibles', 'agotados')
-let tablaVentasActual = 'ventas';         // Sub-vista activa en historial ('ventas' o 'pendientes')
-let fotoBase64Actual = null;              // Almacena temporalmente la imagen comprimida del repuesto
-let productoExistenteDetectado = null;    // Guarda el repuesto si el usuario escribe un código ya existente
-let clienteCobroSeleccionado = null;      // Datos del cliente seleccionado para cobrar una deuda pendiente
+let carrito = [];
+let filtroInventarioActual = 'todos';
+let tablaVentasActual = 'ventas';
+let fotoBase64Actual = null;
+let productoExistenteDetectado = null;
+let clienteCobroSeleccionado = null;
+let paginaPOSActual = 1;
+const PRODUCTOS_POR_PAGINA_POS = 8;
+let ventaEnEdicion = null;
 
-// Registra el Service Worker para habilitar el funcionamiento offline de la PWA
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').catch(console.error);
 }
 
-/**
- * Actualiza la etiqueta visual superior ('En línea' en verde o 'Sin internet' en rojo).
- */
 function actualizarEstadoRed() {
   const badge = document.getElementById('net-status');
   if (!badge) return;
@@ -65,7 +51,6 @@ function actualizarEstadoRed() {
 window.addEventListener('online', actualizarEstadoRed);
 window.addEventListener('offline', actualizarEstadoRed);
 
-// Al cargar la página, verifica si ya existe una sesión guardada para entrar directo sin pedir login
 window.addEventListener('DOMContentLoaded', async () => {
   actualizarEstadoRed();
   const sesion = getSession();
@@ -80,9 +65,6 @@ window.addEventListener('DOMContentLoaded', async () => {
 // SECCIÓN 1: UTILIDADES DE CONTRASEÑA, ERRORES Y REGLAS DE PAGOS PENDIENTES
 // =============================================================================
 
-/**
- * Alterna el tipo de un input entre 'password' (oculto) y 'text' (visible).
- */
 function toggleVisibilidadPassword(inputId, btn) {
   const input = document.getElementById(inputId);
   if (!input) return;
@@ -95,9 +77,6 @@ function toggleVisibilidadPassword(inputId, btn) {
   }
 }
 
-/**
- * Valida en el navegador que la contraseña tenga al menos una letra y un número.
- */
 function validarContrasenaCliente(pass) {
   const tieneLetra = /[A-Za-zÁÉÍÓÚáéíóúÑñ]/.test(pass);
   const tieneNumero = /[0-9]/.test(pass);
@@ -107,9 +86,6 @@ function validarContrasenaCliente(pass) {
   return null;
 }
 
-/**
- * Muestra u oculta una caja de alerta roja con un mensaje de error específico.
- */
 function mostrarErrorCaja(elementId, mensaje) {
   const el = document.getElementById(elementId);
   if (!el) return;
@@ -122,16 +98,10 @@ function mostrarErrorCaja(elementId, mensaje) {
   }
 }
 
-/**
- * Comprueba si el método de pago corresponde a una cuenta por cobrar (fiado).
- */
 function esMetodoPagoPendiente(metodo) {
   return metodo === 'Pagos Pendientes' || metodo === 'Fiado';
 }
 
-/**
- * Determina si una venta tiene saldo pendiente activo por cobrar.
- */
 function esVentaPendienteDePago(v) {
   return esMetodoPagoPendiente(v.metodo_pago) &&
     (v.estado === 'PAGO_PENDIENTE' || v.estado === 'FIADO_PENDIENTE') &&
@@ -142,9 +112,6 @@ function esVentaPendienteDePago(v) {
 // SECCIÓN 2: AUTENTICACIÓN, REGISTRO, INVITACIONES Y ELIMINACIÓN DE CUENTA
 // =============================================================================
 
-/**
- * Alterna entre la tarjeta de Iniciar Sesión y la tarjeta de Crear Cuenta Nueva.
- */
 function mostrarFormularioRegistroPublico(mostrar) {
   mostrarErrorCaja('login-error', '');
   mostrarErrorCaja('reg-error', '');
@@ -157,9 +124,6 @@ function mostrarFormularioRegistroPublico(mostrar) {
   }
 }
 
-/**
- * Envía los datos del formulario público para crear una nueva cuenta de Administrador.
- */
 async function registrarCuentaNueva(e) {
   e.preventDefault();
   mostrarErrorCaja('reg-error', '');
@@ -203,9 +167,6 @@ async function registrarCuentaNueva(e) {
   }
 }
 
-/**
- * Autentica al usuario contra el servidor; si cambia de taller/negocio, limpia la BD local previa.
- */
 async function iniciarSesion(e) {
   e.preventDefault();
   const email = document.getElementById('login-email').value.trim();
@@ -235,9 +196,6 @@ async function iniciarSesion(e) {
   }
 }
 
-/**
- * Cierra la sesión actual, borra los datos locales y recarga la aplicación.
- */
 async function cerrarSesion() {
   if (confirm('¿Seguro que deseas cerrar sesión?')) {
     await limpiarBaseLocalPorCambioCuenta();
@@ -246,9 +204,6 @@ async function cerrarSesion() {
   }
 }
 
-/**
- * Envía al servidor la respuesta (aceptar = true/false) ante una invitación de equipo pendiente.
- */
 async function responderInvitacionEquipo(aceptar) {
   const sesion = getSession();
   if (!sesion) return;
@@ -260,14 +215,10 @@ async function responderInvitacionEquipo(aceptar) {
   try {
     const res = await fetch(`${API_URL}/equipo/responder-invitacion?aceptar=${aceptar ? 'true' : 'false'}`, {
       method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${sesion.access_token}`
-      }
+      headers: { 'Authorization': `Bearer ${sesion.access_token}` }
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(data.detail || 'No se pudo procesar la respuesta a la invitación.');
-    }
+    if (!res.ok) throw new Error(data.detail || 'No se pudo procesar la respuesta a la invitación.');
 
     if (aceptar) {
       await limpiarBaseLocalPorCambioCuenta();
@@ -287,9 +238,6 @@ async function responderInvitacionEquipo(aceptar) {
   }
 }
 
-/**
- * Permite a un usuario invitado abandonar el taller compartido y regresar a su propio espacio privado.
- */
 async function salirDelEquipoInvitado() {
   const sesion = getSession();
   if (!sesion) return;
@@ -306,14 +254,10 @@ async function salirDelEquipoInvitado() {
   try {
     const res = await fetch(`${API_URL}/equipo/salir`, {
       method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${sesion.access_token}`
-      }
+      headers: { 'Authorization': `Bearer ${sesion.access_token}` }
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(data.detail || 'No se pudo salir del equipo.');
-    }
+    if (!res.ok) throw new Error(data.detail || 'No se pudo salir del equipo.');
 
     await limpiarBaseLocalPorCambioCuenta();
     localStorage.setItem('sesion_guadanas', JSON.stringify({
@@ -330,9 +274,6 @@ async function salirDelEquipoInvitado() {
   }
 }
 
-/**
- * Solicita doble confirmación y elimina permanentemente la cuenta del usuario en el servidor.
- */
 async function eliminarMiCuenta() {
   const sesion = getSession();
   if (!sesion) return;
@@ -352,7 +293,6 @@ async function eliminarMiCuenta() {
   if (!confirmar2) return;
 
   try {
-    // Despierta el servidor en Render si estaba en reposo antes de enviar la petición
     await fetch(`${API_URL}/health`).catch(() => {});
 
     const res = await fetch(`${API_URL}/auth/eliminar-cuenta`, {
@@ -363,9 +303,7 @@ async function eliminarMiCuenta() {
       }
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(data.detail || `Error al eliminar la cuenta (código ${res.status}).`);
-    }
+    if (!res.ok) throw new Error(data.detail || `Error al eliminar la cuenta (código ${res.status}).`);
 
     await limpiarBaseLocalPorCambioCuenta();
     localStorage.removeItem('sesion_guadanas');
@@ -376,9 +314,6 @@ async function eliminarMiCuenta() {
   }
 }
 
-/**
- * Muestra u oculta banners de invitación, botón de salir del equipo y controles exclusivos de ADMIN.
- */
 function actualizarBannerInvitacionYEquipo(sesion) {
   const u = sesion?.usuario || {};
   document.getElementById('user-info').textContent = `${u.nombre} (${u.rol})`;
@@ -397,11 +332,8 @@ function actualizarBannerInvitacionYEquipo(sesion) {
 
   const btnSalirEquipo = document.getElementById('btn-salir-equipo');
   if (btnSalirEquipo) {
-    if (u.en_equipo_invitado) {
-      btnSalirEquipo.classList.remove('hidden');
-    } else {
-      btnSalirEquipo.classList.add('hidden');
-    }
+    if (u.en_equipo_invitado) btnSalirEquipo.classList.remove('hidden');
+    else btnSalirEquipo.classList.add('hidden');
   }
 
   const soloAdmin = document.querySelectorAll('.admin-only');
@@ -411,9 +343,6 @@ function actualizarBannerInvitacionYEquipo(sesion) {
   });
 }
 
-/**
- * Oculta el login, muestra la aplicación principal y personaliza el saludo inicial.
- */
 function iniciarInterfaz(sesion) {
   document.getElementById('view-login').classList.add('hidden');
   document.getElementById('app-shell').classList.remove('hidden');
@@ -428,9 +357,6 @@ function iniciarInterfaz(sesion) {
   toggleFormularioEmpleado(false);
 }
 
-/**
- * Cambia la pestaña visible y resalta el botón correspondiente en la barra de navegación inferior.
- */
 function mostrarTab(tabId, btn) {
   document.querySelectorAll('.tab-content').forEach(t => t.classList.add('hidden'));
   document.getElementById(tabId).classList.remove('hidden');
@@ -442,13 +368,14 @@ function mostrarTab(tabId, btn) {
 }
 
 // =============================================================================
-// SECCIÓN 3: VISTAS DESPLEGABLES Y FORMULARIO DE INVENTARIO + FOTOS
+// SECCIÓN 3: VISTAS DESPLEGABLES Y FORMULARIO DE INVENTARIO + DESCUENTO DE CAJA
 // =============================================================================
 
 function abrirVistaVentasPendientes() {
   document.querySelectorAll('.tab-content').forEach(t => t.classList.add('hidden'));
   document.getElementById('tab-ventas-pendientes').classList.remove('hidden');
   cerrarBoxCobroPendiente();
+  cerrarBoxEditarVenta();
   renderizarTablaVentasYPendientes();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -498,6 +425,8 @@ function abrirNuevoProducto() {
   document.getElementById('titulo-form-producto').textContent = 'Registrar Producto';
   document.getElementById('btn-submit-producto').textContent = 'Guardar en Inventario';
   document.getElementById('rep-stock').placeholder = 'Cantidad';
+  const checkCaja = document.getElementById('rep-descontar-caja');
+  if (checkCaja) checkCaja.checked = false;
   productoExistenteDetectado = null;
   document.getElementById('aviso-producto-existente').classList.add('hidden');
   limpiarFoto();
@@ -519,9 +448,6 @@ function cerrarFormularioProducto() {
   limpiarFoto();
 }
 
-/**
- * Carga los datos de un repuesto existente en el formulario para modificarlo.
- */
 async function editarProductoInventario(id) {
   const sesion = getSession();
   if (sesion.usuario.rol !== 'ADMIN') return;
@@ -536,6 +462,8 @@ async function editarProductoInventario(id) {
   document.getElementById('rep-compra').value = p.precio_compra || 0;
   document.getElementById('rep-venta').value = p.precio_venta || 0;
   document.getElementById('rep-stock').value = Math.max(0, p.stock_actual);
+  const checkCaja = document.getElementById('rep-descontar-caja');
+  if (checkCaja) checkCaja.checked = false;
 
   document.getElementById('titulo-form-producto').textContent = 'Modificar Producto';
   document.getElementById('btn-submit-producto').textContent = 'Actualizar Producto';
@@ -554,9 +482,6 @@ async function editarProductoInventario(id) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-/**
- * Elimina un producto del inventario local y lo encola para eliminarlo también en PostgreSQL.
- */
 async function eliminarProductoDefinitivo(id) {
   const sesion = getSession();
   if (sesion.usuario.rol !== 'ADMIN') return;
@@ -579,9 +504,6 @@ async function eliminarProductoDefinitivo(id) {
   sincronizarDatos();
 }
 
-/**
- * Busca en tiempo real si el código escrito ya existe para ofrecer sumar cantidad en vez de duplicar.
- */
 async function verificarCodigoExistente() {
   if (document.getElementById('rep-edit-id').value) return;
 
@@ -606,9 +528,6 @@ async function verificarCodigoExistente() {
   }
 }
 
-/**
- * Autocompleta los campos del formulario con los datos previos del producto detectado por código.
- */
 function rellenarProductoExistente() {
   if (!productoExistenteDetectado) return;
   const p = productoExistenteDetectado;
@@ -628,10 +547,6 @@ function rellenarProductoExistente() {
   }
 }
 
-/**
- * Lee la foto seleccionada/tomada con cámara, la redimensiona a máximo 360px de ancho usando Canvas
- * y la comprime a JPEG (calidad 0.65) para que pese muy poco al sincronizar.
- */
 function previsualizarFoto(event) {
   const archivo = event.target.files[0];
   if (!archivo) return;
@@ -673,8 +588,37 @@ function cambiarFiltroInventario(filtro, btn) {
 }
 
 /**
- * Guarda un repuesto nuevo, suma unidades a un reingreso o actualiza un producto editado.
+ * Registra una salida de dinero de la caja acumulada al comprar inventario.
  */
+async function registrarSalidaCajaPorInventario(nombreProducto, cantidadComprada, precioCompra) {
+  const sesion = getSession();
+  if (!sesion) return;
+  const montoTotal = Number(cantidadComprada || 0) * Number(precioCompra || 0);
+  if (montoTotal <= 0) return;
+
+  const ahora = new Date().toISOString();
+  const gastoId = crypto.randomUUID();
+
+  await db.gastos.put({
+    id: gastoId,
+    usuario_id: sesion.usuario.id,
+    categoria: 'Compra Inventario',
+    descripcion: `Compra inventario: ${cantidadComprada}x ${nombreProducto} ($${Number(precioCompra).toLocaleString('es-CO')} c/u)`,
+    monto: montoTotal,
+    metodo_pago: 'Efectivo (Caja)',
+    created_at: ahora,
+    updated_at: ahora,
+    sincronizado: 0
+  });
+
+  await registrarAuditoria('gastos', gastoId, 'GASTO_REGISTRADO', null, {
+    categoria: 'Compra Inventario',
+    descripcion: `Descuento caja por ${cantidadComprada}x ${nombreProducto}`,
+    monto: montoTotal,
+    metodo: 'Efectivo (Caja)'
+  });
+}
+
 async function guardarRepuesto(e) {
   e.preventDefault();
   const sesion = getSession();
@@ -683,10 +627,15 @@ async function guardarRepuesto(e) {
   const ahora = new Date().toISOString();
   const editId = document.getElementById('rep-edit-id').value;
   const codigo = document.getElementById('rep-codigo').value.trim().toUpperCase();
+  const nombreProd = document.getElementById('rep-nombre').value.trim();
+  const precioCompra = parseFloat(document.getElementById('rep-compra').value) || 0;
+  const precioVenta = parseFloat(document.getElementById('rep-venta').value) || 0;
   const cantidadForm = Math.max(0, parseInt(document.getElementById('rep-stock').value) || 0);
+  const descontarDeCaja = Boolean(document.getElementById('rep-descontar-caja')?.checked);
 
   let id;
   let cantidadFinal;
+  let unidadesCompradasParaCaja = cantidadForm;
   let accionLog;
   let fechaCreacion = ahora;
 
@@ -694,6 +643,7 @@ async function guardarRepuesto(e) {
     const prev = await db.repuestos.get(editId);
     id = editId;
     cantidadFinal = cantidadForm;
+    unidadesCompradasParaCaja = Math.max(0, cantidadForm - Math.max(0, prev?.stock_actual || 0));
     fechaCreacion = prev?.created_at || ahora;
     accionLog = 'MODIFICAR_PRODUCTO';
   } else {
@@ -706,12 +656,12 @@ async function guardarRepuesto(e) {
   const repuestoFinal = {
     id,
     codigo,
-    nombre: document.getElementById('rep-nombre').value.trim(),
+    nombre: nombreProd,
     marca_compatible: document.getElementById('rep-marca').value.trim(),
     categoria: 'General',
     foto: fotoBase64Actual,
-    precio_compra: parseFloat(document.getElementById('rep-compra').value) || 0,
-    precio_venta: parseFloat(document.getElementById('rep-venta').value),
+    precio_compra: precioCompra,
+    precio_venta: precioVenta,
     stock_actual: Math.max(0, cantidadFinal),
     stock_minimo: 3,
     created_at: fechaCreacion,
@@ -729,6 +679,10 @@ async function guardarRepuesto(e) {
     venta: repuestoFinal.precio_venta
   });
 
+  if (descontarDeCaja && unidadesCompradasParaCaja > 0 && precioCompra > 0) {
+    await registrarSalidaCajaPorInventario(nombreProd, unidadesCompradasParaCaja, precioCompra);
+  }
+
   e.target.reset();
   cerrarFormularioProducto();
   await renderizarTodo();
@@ -736,7 +690,7 @@ async function guardarRepuesto(e) {
 }
 
 /**
- * Incrementa (+1) o decrementa (-1) rápidamente la cantidad disponible de un repuesto.
+ * Incrementa (+1) o decrementa (-1) unidades y pregunta si se saca dinero de caja cuando suma (+1).
  */
 async function ajustarStockRapido(id, delta) {
   const sesion = getSession();
@@ -745,6 +699,17 @@ async function ajustarStockRapido(id, delta) {
   if (!rep) return;
 
   const cantidadAnterior = Math.max(0, rep.stock_actual);
+  if (delta < 0 && cantidadAnterior === 0) return;
+
+  let descontarCaja = false;
+  if (delta > 0 && Number(rep.precio_compra || 0) > 0) {
+    descontarCaja = confirm(
+      `Vas a añadir +1 unidad de "${rep.nombre}" (Costo: $${Number(rep.precio_compra).toLocaleString('es-CO')}).\n\n` +
+      `• Presiona ACEPTAR para descontar $${Number(rep.precio_compra).toLocaleString('es-CO')} del dinero disponible en caja.\n` +
+      `• Presiona CANCELAR para añadir la unidad sin descontar dinero de la caja.`
+    );
+  }
+
   rep.stock_actual = Math.max(0, cantidadAnterior + delta);
   rep.updated_at = new Date().toISOString();
   if (delta > 0) rep.created_at = rep.updated_at;
@@ -753,6 +718,11 @@ async function ajustarStockRapido(id, delta) {
 
   await db.repuestos.put(rep);
   await registrarAuditoria('repuestos', id, 'AJUSTE_CANTIDAD', { cantidad: cantidadAnterior }, { cantidad: rep.stock_actual, nombre: rep.nombre });
+
+  if (descontarCaja) {
+    await registrarSalidaCajaPorInventario(rep.nombre, delta, rep.precio_compra);
+  }
+
   await renderizarTodo();
   sincronizarDatos();
 }
@@ -789,18 +759,24 @@ async function guardarGasto(e) {
   });
 
   e.target.reset();
+  document.getElementById('gasto-metodo').value = 'Efectivo';
+  const txtMetodo = document.getElementById('texto-metodo-gasto');
+  if (txtMetodo) txtMetodo.textContent = 'Efectivo (Caja)';
+
   await renderizarTodo();
   alert('Gasto guardado correctamente.');
   sincronizarDatos();
 }
 
 // =============================================================================
-// SECCIÓN 5: PUNTO DE VENTA (POS), MANO DE OBRA Y PAGOS PENDIENTES
+// SECCIÓN 5: PUNTO DE VENTA (POS) CON PAGINACIÓN DE 8 PRODUCTOS
 // =============================================================================
 
-/**
- * Añade un repuesto al carrito verificando que no supere la cantidad disponible en inventario.
- */
+function cambiarPaginaPOS(nuevaPagina) {
+  paginaPOSActual = Math.max(1, nuevaPagina);
+  renderizarTodo();
+}
+
 function agregarAlCarrito(rep) {
   if (rep.stock_actual <= 0) return alert('Sin cantidad disponible de este producto.');
   const existente = carrito.find(i => !i.esManoObra && i.repuesto.id === rep.id);
@@ -813,9 +789,6 @@ function agregarAlCarrito(rep) {
   renderizarCarrito();
 }
 
-/**
- * Añade un servicio de mano de obra del mecánico al carrito (no descuenta unidades del inventario).
- */
 function agregarManoDeObraAlCarrito() {
   const descInput = document.getElementById('mo-descripcion');
   const precioInput = document.getElementById('mo-precio');
@@ -846,9 +819,6 @@ function quitarDelCarrito(index) {
   renderizarCarrito();
 }
 
-/**
- * Dibuja los ítems seleccionados en el carrito y calcula el total a cobrar.
- */
 function renderizarCarrito() {
   const cont = document.getElementById('carrito-lista');
   const totalEl = document.getElementById('carrito-total');
@@ -881,10 +851,6 @@ function renderizarCarrito() {
   totalEl.textContent = `$${total.toLocaleString('es-CO')}`;
 }
 
-/**
- * Procesa la venta: descuenta stock, suma la deuda si el cliente ya tenía pagos pendientes,
- * o crea el registro de venta/deuda y dispara la sincronización.
- */
 async function confirmarVenta() {
   if (carrito.length === 0) return alert('Agrega al menos un producto o mano de obra a la venta.');
   const sesion = getSession();
@@ -919,7 +885,6 @@ async function confirmarVenta() {
         sincronizado: 0
       });
 
-      // Descuenta inmediatamente del inventario local
       const repLocal = await db.repuestos.get(item.repuesto.id);
       if (repLocal) {
         repLocal.stock_actual = Math.max(0, repLocal.stock_actual - item.cantidad);
@@ -929,7 +894,6 @@ async function confirmarVenta() {
     }
   }
 
-  // Si es Pagos Pendientes, verifica si ese cliente ya debe dinero para acumularlo en la misma cuenta
   if (esPendiente) {
     const todasVentas = await db.ventas.toArray();
     const deudaExistente = todasVentas.find(
@@ -966,7 +930,6 @@ async function confirmarVenta() {
     }
   }
 
-  // Crea un nuevo registro de venta o primera deuda pendiente
   const ventaId = crypto.randomUUID();
   const estadoVenta = esPendiente ? 'PAGO_PENDIENTE' : 'COMPLETADA';
 
@@ -1006,12 +969,13 @@ async function confirmarVenta() {
 }
 
 // =============================================================================
-// SECCIÓN 6: HISTORIAL DE VENTAS Y COBRO TOTAL O PARCIAL DE DEUDAS PENDIENTES
+// SECCIÓN 6: HISTORIAL DE VENTAS, EDICIÓN DE VENTAS (ADMIN) Y COBRO PENDIENTES
 // =============================================================================
 
 function cambiarTablaVentas(tipo, btn) {
   tablaVentasActual = tipo;
   cerrarBoxCobroPendiente();
+  cerrarBoxEditarVenta();
   document.querySelectorAll('#tab-ventas-pendientes .filtros-bar button').forEach(b => b.classList.remove('active'));
   if (btn) btn.classList.add('active');
 
@@ -1029,15 +993,177 @@ function limpiarFiltroFechaVentas() {
   renderizarTablaVentasYPendientes();
 }
 
-/**
- * Convierte una fecha ISO UTC a formato local YYYY-MM-DD respetando la zona horaria del dispositivo.
- */
 function obtenerFechaLocalYYYYMMDD(isoString) {
   const d = new Date(isoString);
   const year = d.getFullYear();
   const month = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+}
+
+/**
+ * Abre el editor de factura/venta (exclusivo para ADMIN) permitiendo modificar cantidades, precios,
+ * cliente y método de pago, recalculando los ingresos netos de la fecha original de la venta.
+ */
+async function abrirBoxEditarVenta(ventaId) {
+  const sesion = getSession();
+  if (sesion?.usuario?.rol !== 'ADMIN') return;
+
+  const venta = await db.ventas.get(ventaId);
+  if (!venta) return;
+
+  const detalles = await db.detalle_ventas.where('venta_id').equals(ventaId).toArray();
+  const repuestos = await db.repuestos.toArray();
+  const mapaRep = Object.fromEntries(repuestos.map(r => [r.id, r]));
+
+  ventaEnEdicion = {
+    venta: { ...venta },
+    detalles: detalles.map(d => ({
+      ...d,
+      cantidad_original: d.cantidad,
+      nombre_repuesto: mapaRep[d.repuesto_id]?.nombre || 'Producto'
+    }))
+  };
+
+  document.getElementById('edit-venta-id').value = venta.id;
+  document.getElementById('edit-venta-cliente').value = venta.cliente_nombre || '';
+  document.getElementById('edit-venta-metodo').value = venta.metodo_pago || 'Efectivo';
+
+  const fechaOriginal = new Date(venta.created_at).toLocaleString('es-CO');
+  document.getElementById('edit-venta-fecha-info').textContent =
+    `Fecha original de registro: ${fechaOriginal} (Los ingresos netos de este día se recalcularán automáticamente)`;
+
+  const itemsCont = document.getElementById('edit-venta-items-lista');
+  const manualBox = document.getElementById('edit-venta-total-manual-box');
+  const manualInput = document.getElementById('edit-venta-total-manual');
+
+  if (ventaEnEdicion.detalles.length > 0) {
+    manualBox.classList.add('hidden');
+    itemsCont.innerHTML = ventaEnEdicion.detalles.map((d, idx) => `
+      <div style="background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; padding:8px; margin-bottom:6px;">
+        <strong style="display:block; font-size:13px; margin-bottom:6px;">${d.nombre_repuesto}</strong>
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:8px;">
+          <div>
+            <small style="color:var(--muted);">Cantidad</small>
+            <input type="number" min="0" value="${d.cantidad}" style="margin-bottom:0;"
+              oninput="actualizarItemEdicionVenta(${idx}, 'cantidad', this.value)">
+          </div>
+          <div>
+            <small style="color:var(--muted);">Precio Unitario ($)</small>
+            <input type="number" min="0" step="100" value="${d.precio_unitario}" style="margin-bottom:0;"
+              oninput="actualizarItemEdicionVenta(${idx}, 'precio_unitario', this.value)">
+          </div>
+        </div>
+      </div>
+    `).join('');
+  } else {
+    itemsCont.innerHTML = '';
+    manualBox.classList.remove('hidden');
+    manualInput.value = Number(venta.total || 0);
+    manualInput.oninput = () => {
+      document.getElementById('edit-venta-total-preview').textContent =
+        `$${(parseFloat(manualInput.value) || 0).toLocaleString('es-CO')}`;
+    };
+  }
+
+  recalcularPreviewEdicionVenta();
+  const box = document.getElementById('box-editar-venta');
+  box.classList.remove('hidden');
+  box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function actualizarItemEdicionVenta(idx, campo, valor) {
+  if (!ventaEnEdicion || !ventaEnEdicion.detalles[idx]) return;
+  const num = parseFloat(valor) || 0;
+  if (campo === 'cantidad') {
+    ventaEnEdicion.detalles[idx].cantidad = Math.max(0, Math.floor(num));
+  } else {
+    ventaEnEdicion.detalles[idx].precio_unitario = Math.max(0, num);
+  }
+  ventaEnEdicion.detalles[idx].subtotal =
+    ventaEnEdicion.detalles[idx].cantidad * ventaEnEdicion.detalles[idx].precio_unitario;
+  recalcularPreviewEdicionVenta();
+}
+
+function recalcularPreviewEdicionVenta() {
+  if (!ventaEnEdicion) return;
+  let total = 0;
+  if (ventaEnEdicion.detalles.length > 0) {
+    total = ventaEnEdicion.detalles.reduce((acc, d) => acc + Number(d.subtotal || 0), 0);
+  } else {
+    total = parseFloat(document.getElementById('edit-venta-total-manual')?.value || '0') || 0;
+  }
+  document.getElementById('edit-venta-total-preview').textContent = `$${total.toLocaleString('es-CO')}`;
+}
+
+function cerrarBoxEditarVenta() {
+  ventaEnEdicion = null;
+  const box = document.getElementById('box-editar-venta');
+  if (box) box.classList.add('hidden');
+}
+
+async function guardarEdicionVenta() {
+  const sesion = getSession();
+  if (sesion?.usuario?.rol !== 'ADMIN' || !ventaEnEdicion) return;
+
+  const ahora = new Date().toISOString();
+  const venta = await db.ventas.get(ventaEnEdicion.venta.id);
+  if (!venta) return;
+
+  const totalAnterior = Number(venta.total || 0);
+  const nuevoCliente = document.getElementById('edit-venta-cliente').value.trim() || 'Mostrador';
+  const nuevoMetodo = document.getElementById('edit-venta-metodo').value;
+  let nuevoTotal = 0;
+
+  if (ventaEnEdicion.detalles.length > 0) {
+    for (const d of ventaEnEdicion.detalles) {
+      const diferenciaCant = d.cantidad - d.cantidad_original;
+      // Ajusta el stock en bodega según la diferencia entre cantidad anterior y nueva
+      if (diferenciaCant !== 0 && d.repuesto_id) {
+        const rep = await db.repuestos.get(d.repuesto_id);
+        if (rep) {
+          rep.stock_actual = Math.max(0, rep.stock_actual - diferenciaCant);
+          rep.updated_at = ahora;
+          rep.sincronizado = 0;
+          await db.repuestos.put(rep);
+        }
+      }
+
+      d.subtotal = d.cantidad * d.precio_unitario;
+      nuevoTotal += d.subtotal;
+
+      await db.detalle_ventas.put({
+        id: d.id,
+        venta_id: venta.id,
+        repuesto_id: d.repuesto_id,
+        cantidad: d.cantidad,
+        precio_unitario: d.precio_unitario,
+        subtotal: d.subtotal,
+        sincronizado: 0
+      });
+    }
+  } else {
+    nuevoTotal = Math.max(0, parseFloat(document.getElementById('edit-venta-total-manual').value) || 0);
+  }
+
+  venta.cliente_nombre = nuevoCliente;
+  venta.metodo_pago = nuevoMetodo;
+  venta.total = nuevoTotal;
+  venta.updated_at = ahora;
+  venta.sincronizado = 0;
+
+  await db.ventas.put(venta);
+  await registrarAuditoria('ventas', venta.id, 'VENTA_EDITADA', { total: totalAnterior }, {
+    cliente: nuevoCliente,
+    metodo: nuevoMetodo,
+    total: nuevoTotal,
+    items: ventaEnEdicion.detalles.map(d => `${d.cantidad}x ${d.nombre_repuesto}`)
+  });
+
+  cerrarBoxEditarVenta();
+  await renderizarTodo();
+  alert('Factura actualizada. Los ingresos netos de la fecha original y la caja acumulada han sido recalculados.');
+  sincronizarDatos();
 }
 
 function abrirBoxCobroPendiente(clienteNombre, saldoTotal) {
@@ -1069,17 +1195,10 @@ function actualizarVistaTipoCobro() {
   const tipo = document.getElementById('cobro-tipo')?.value || 'total';
   const boxParcial = document.getElementById('box-cobro-parcial');
   if (!boxParcial) return;
-  if (tipo === 'parcial') {
-    boxParcial.classList.remove('hidden');
-  } else {
-    boxParcial.classList.add('hidden');
-  }
+  if (tipo === 'parcial') boxParcial.classList.remove('hidden');
+  else boxParcial.classList.add('hidden');
 }
 
-/**
- * Aplica un pago total o abono parcial sobre las deudas pendientes de un cliente
- * y registra el monto recibido hoy como ingreso real en caja.
- */
 async function confirmarCobroPendiente() {
   if (!clienteCobroSeleccionado) return;
   const sesion = getSession();
@@ -1098,7 +1217,6 @@ async function confirmarCobroPendiente() {
     }
   }
 
-  // Ordena las deudas del cliente de la más antigua a la más reciente para ir descontando el abono
   const todasVentas = await db.ventas.toArray();
   const deudasCliente = todasVentas
     .filter(v => esVentaPendienteDePago(v) && (v.cliente_nombre || '').trim().toLowerCase() === clienteCobroSeleccionado.nombre.trim().toLowerCase())
@@ -1126,7 +1244,6 @@ async function confirmarCobroPendiente() {
 
   const saldoRestante = Math.max(0, saldoTotal - montoPagado);
 
-  // Crea un registro de ingreso real hoy por el dinero abonado/cobrado
   const ingresoId = crypto.randomUUID();
   const conceptoIngreso = saldoRestante === 0
     ? `${clienteCobroSeleccionado.nombre} (Pago total deuda pendiente)`
@@ -1158,13 +1275,11 @@ async function confirmarCobroPendiente() {
   sincronizarDatos();
 }
 
-/**
- * Construye la tabla HTML de Registro de Ventas o la tabla agrupada de Pagos Pendientes.
- */
 async function renderizarTablaVentasYPendientes() {
   const cont = document.getElementById('contenedor-tabla-ventas');
   if (!cont) return;
 
+  const esAdmin = getSession()?.usuario?.rol === 'ADMIN';
   const ventas = await db.ventas.orderBy('created_at').reverse().toArray();
   const detalles = await db.detalle_ventas.toArray();
   const repuestos = await db.repuestos.toArray();
@@ -1178,7 +1293,6 @@ async function renderizarTablaVentasYPendientes() {
     detallesPorVenta[d.venta_id].push(`${d.cantidad}x ${nombreProd}`);
   });
 
-  // Recupera descripciones de mano de obra desde auditoría si no están en detalle_ventas
   logs.forEach(l => {
     if (l.tabla_afectada === 'ventas' && l.detalle_nuevo && Array.isArray(l.detalle_nuevo.items)) {
       if (!detallesPorVenta[l.registro_id] || detallesPorVenta[l.registro_id].length === 0) {
@@ -1188,7 +1302,6 @@ async function renderizarTablaVentasYPendientes() {
   });
 
   if (tablaVentasActual === 'pendientes') {
-    // Agrupa las deudas pendientes activas por cliente
     const deudasPorCliente = {};
     ventas.filter(v => esVentaPendienteDePago(v)).forEach(v => {
       const clave = (v.cliente_nombre || 'Cliente').trim().toLowerCase();
@@ -1243,7 +1356,6 @@ async function renderizarTablaVentasYPendientes() {
     html += '</tbody></table>';
     cont.innerHTML = html;
   } else {
-    // Muestra ventas efectivamente cobradas y abonos, filtrando por fecha si el usuario eligió una
     const fechaSeleccionada = document.getElementById('filtro-fecha-ventas')?.value || '';
     const ventasFiltradas = ventas.filter(v => {
       if (esMetodoPagoPendiente(v.metodo_pago)) return false;
@@ -1264,6 +1376,7 @@ async function renderizarTablaVentasYPendientes() {
             <th>Cliente / Detalle</th>
             <th>Pago</th>
             <th>Total</th>
+            ${esAdmin ? '<th>Editar</th>' : ''}
           </tr>
         </thead>
         <tbody>`;
@@ -1279,6 +1392,7 @@ async function renderizarTablaVentasYPendientes() {
           <td><strong>${v.cliente_nombre}</strong><br><small>${itemsTxt}</small></td>
           <td>${v.metodo_pago}</td>
           <td><strong>$${Number(v.total).toLocaleString('es-CO')}</strong></td>
+          ${esAdmin ? `<td><button class="small warning" onclick="abrirBoxEditarVenta('${v.id}')">Editar</button></td>` : ''}
         </tr>`;
     });
 
@@ -1288,17 +1402,52 @@ async function renderizarTablaVentasYPendientes() {
 }
 
 // =============================================================================
-// SECCIÓN 7: DASHBOARD DE INICIO (KPIs, TABLA INGRESOS, GRÁFICA Y STOCK BAJO)
+// SECCIÓN 7: DASHBOARD DE INICIO (CAJA ACUMULADA, NETO MES, KPIs DIARIOS Y GRÁFICA)
 // =============================================================================
 
 async function renderizarDashboardInicio(repuestos) {
   const ventas = await db.ventas.toArray();
   const gastos = await db.gastos.toArray();
-  const hoyStr = obtenerFechaLocalYYYYMMDD(new Date().toISOString());
+  const ahoraDate = new Date();
+  const hoyStr = obtenerFechaLocalYYYYMMDD(ahoraDate.toISOString());
+  const mesActualPrefix = hoyStr.slice(0, 7); // YYYY-MM
 
-  // Filtra solo dinero real ingresado (excluye ventas fiadas aún no cobradas)
   const ingresosReales = ventas.filter(v => !esMetodoPagoPendiente(v.metodo_pago));
 
+  // 1. DINERO DISPONIBLE EN CAJA (ACUMULADO HISTÓRICO QUE NUNCA SE REINICIA)
+  const totalIngresosHistorico = ingresosReales.reduce((acc, v) => acc + Number(v.total || 0), 0);
+  const totalGastosHistorico = gastos.reduce((acc, g) => acc + Number(g.monto || 0), 0);
+  const cajaAcumuladaTotal = totalIngresosHistorico - totalGastosHistorico;
+
+  const cajaEl = document.getElementById('inicio-caja-acumulada');
+  if (cajaEl) {
+    const signo = cajaAcumuladaTotal < 0 ? '-' : '';
+    cajaEl.textContent = `${signo}$${Math.abs(cajaAcumuladaTotal).toLocaleString('es-CO')}`;
+    cajaEl.style.color = cajaAcumuladaTotal < 0 ? 'var(--danger)' : '#059669';
+  }
+
+  // 2. INGRESO NETO DE TODO EL MES ACTUAL (SUMA DE GANANCIAS NETAS DIARIAS DEL MES)
+  const ingresosMes = ingresosReales
+    .filter(v => obtenerFechaLocalYYYYMMDD(v.created_at).startsWith(mesActualPrefix))
+    .reduce((acc, v) => acc + Number(v.total || 0), 0);
+  const gastosMes = gastos
+    .filter(g => obtenerFechaLocalYYYYMMDD(g.created_at).startsWith(mesActualPrefix))
+    .reduce((acc, g) => acc + Number(g.monto || 0), 0);
+  const ingresoNetoMes = ingresosMes - gastosMes;
+
+  const netoMesEl = document.getElementById('inicio-ingreso-neto-mes');
+  const nombreMesEl = document.getElementById('inicio-nombre-mes');
+  if (netoMesEl) {
+    const signoMes = ingresoNetoMes < 0 ? '-' : '';
+    netoMesEl.textContent = `${signoMes}$${Math.abs(ingresoNetoMes).toLocaleString('es-CO')}`;
+    netoMesEl.style.color = ingresoNetoMes < 0 ? 'var(--danger)' : '#2563eb';
+  }
+  if (nombreMesEl) {
+    const nombreMes = ahoraDate.toLocaleDateString('es-CO', { month: 'long', year: 'numeric' });
+    nombreMesEl.textContent = `Ganancia neta acumulada de ${nombreMes}`;
+  }
+
+  // 3. MÉTRICAS DEL DÍA ACTUAL
   const ingresosHoyLista = ingresosReales.filter(v => obtenerFechaLocalYYYYMMDD(v.created_at) === hoyStr);
   const totalVendidoHoy = ingresosHoyLista.reduce((acc, v) => acc + Number(v.total || 0), 0);
 
@@ -1315,7 +1464,6 @@ async function renderizarDashboardInicio(repuestos) {
   if (gastosHoyEl) gastosHoyEl.textContent = `$${totalGastosHoy.toLocaleString('es-CO')}`;
   if (cantGastosHoyEl) cantGastosHoyEl.textContent = `${gastosHoy.length} ${gastosHoy.length === 1 ? 'gasto registrado' : 'gastos registrados'} hoy`;
 
-  // Calcula ganancia neta real del día (Cobrado hoy - Gastos hoy)
   const ingresosNetosHoy = totalVendidoHoy - totalGastosHoy;
   const ingresosHoyEl = document.getElementById('inicio-ingresos-hoy');
   if (ingresosHoyEl) {
@@ -1324,7 +1472,7 @@ async function renderizarDashboardInicio(repuestos) {
     ingresosHoyEl.style.color = ingresosNetosHoy < 0 ? 'var(--danger)' : '#0284c7';
   }
 
-  // Calcula el capital invertido en bodega (precio_compra * cantidad disponible)
+  // 4. COSTO TOTAL DEL INVENTARIO ACTUAL
   const costoTotalInv = repuestos.reduce((acc, r) => {
     const cant = Math.max(0, Number(r.stock_actual || 0));
     const costo = Number(r.precio_compra || 0);
@@ -1337,7 +1485,7 @@ async function renderizarDashboardInicio(repuestos) {
   if (costoInvEl) costoInvEl.textContent = `$${costoTotalInv.toLocaleString('es-CO')}`;
   if (unidadesInvEl) unidadesInvEl.textContent = `${unidadesTotalesInv} unidades en inventario`;
 
-  // Construye la tabla desplegable de ingresos netos agrupados por fecha
+  // 5. TABLA DESPLEGABLE DE INGRESOS NETOS POR FECHA
   const tablaIngresosCont = document.getElementById('contenedor-tabla-ingresos');
   if (tablaIngresosCont) {
     const resumenPorDia = {};
@@ -1386,7 +1534,7 @@ async function renderizarDashboardInicio(repuestos) {
     }
   }
 
-  // Dibuja la gráfica de barras de los últimos 7 días con alturas proporcionales al día de mayor ganancia
+  // 6. GRÁFICA DE BARRAS SEMANAL
   const graficaEl = document.getElementById('inicio-grafica-semana');
   if (graficaEl) {
     const diasSemana = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
@@ -1432,7 +1580,7 @@ async function renderizarDashboardInicio(repuestos) {
     }).join('');
   }
 
-  // Filtra y muestra alerta para productos con 3 unidades o menos
+  // 7. ALERTA DE POCAS UNIDADES
   const pocosEl = document.getElementById('inicio-pocos-productos');
   if (pocosEl) {
     const escasos = repuestos
@@ -1460,7 +1608,7 @@ async function renderizarDashboardInicio(repuestos) {
 }
 
 // =============================================================================
-// SECCIÓN 8: EXPORTACIÓN A EXCEL (.XLSX) CON MÚLTIPLES HOJAS
+// SECCIÓN 8: EXPORTACIÓN E IMPORTACIÓN DE EXCEL (.XLSX)
 // =============================================================================
 
 async function exportarExcelCompleto() {
@@ -1482,7 +1630,6 @@ async function exportarExcelCompleto() {
     detallesPorVenta[d.venta_id].push(`${d.cantidad}x ${mapaRep[d.repuesto_id] || 'Producto'}`);
   });
 
-  // Prepara las 4 hojas del libro de Excel: Inventario, Ventas, Pagos Pendientes y Gastos
   const hojaInventario = repuestos.map(r => ({
     'Código': r.codigo,
     'Producto': r.nombre,
@@ -1524,7 +1671,6 @@ async function exportarExcelCompleto() {
     'Monto ($)': Number(g.monto || 0)
   }));
 
-  // Crea el libro de trabajo y descarga el archivo .xlsx en el dispositivo
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(hojaInventario.length ? hojaInventario : [{ Mensaje: 'Sin datos' }]), 'Inventario');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(hojaVentas.length ? hojaVentas : [{ Mensaje: 'Sin datos' }]), 'Ventas');
@@ -1533,6 +1679,111 @@ async function exportarExcelCompleto() {
 
   const fechaHoy = new Date().toISOString().slice(0, 10);
   XLSX.writeFile(wb, `Reporte_Taller_Guadanas_${fechaHoy}.xlsx`);
+}
+
+/**
+ * Lee un archivo Excel (.xlsx / .xls / .csv) subido por el usuario e inserta o actualiza
+ * automáticamente los productos del inventario (y gastos si trae hoja Gastos).
+ */
+async function importarExcelCompleto(event) {
+  const archivo = event.target.files[0];
+  event.target.value = '';
+  if (!archivo) return;
+
+  if (typeof XLSX === 'undefined') {
+    return alert('La librería de Excel aún está cargando. Inténtalo de nuevo.');
+  }
+
+  const sesion = getSession();
+  if (sesion?.usuario?.rol !== 'ADMIN') {
+    return alert('Solo el Administrador puede importar información desde Excel.');
+  }
+
+  try {
+    const buffer = await archivo.arrayBuffer();
+    const wb = XLSX.read(buffer, { type: 'array' });
+    const ahora = new Date().toISOString();
+
+    const nombreHojaInv = wb.SheetNames.find(n => n.toLowerCase().includes('inventario')) || wb.SheetNames[0];
+    const filasInv = XLSX.utils.sheet_to_json(wb.Sheets[nombreHojaInv] || {});
+
+    let productosInsertados = 0;
+    const todosRepuestos = await db.repuestos.toArray();
+    const mapaPorCodigo = Object.fromEntries(todosRepuestos.map(r => [r.codigo.toUpperCase(), r]));
+
+    for (const fila of filasInv) {
+      const codigoRaw = fila['Código'] ?? fila['Codigo'] ?? fila['codigo'] ?? '';
+      const nombreRaw = fila['Producto'] ?? fila['Nombre'] ?? fila['producto'] ?? fila['nombre'] ?? '';
+      if (!codigoRaw && !nombreRaw) continue;
+
+      const codigo = String(codigoRaw || `IMP-${Math.floor(1000 + Math.random() * 9000)}`).trim().toUpperCase();
+      const nombre = String(nombreRaw || codigo).trim();
+      const compat = String(fila['Compatibilidad'] ?? fila['Marca'] ?? fila['marca_compatible'] ?? 'Universal').trim();
+      const cantidad = Math.max(0, parseInt(fila['Cantidad Actual'] ?? fila['Cantidad'] ?? fila['stock_actual'] ?? 0) || 0);
+      const compra = parseFloat(fila['Precio Compra ($)'] ?? fila['Precio Compra'] ?? fila['Costo'] ?? fila['precio_compra'] ?? 0) || 0;
+      const venta = parseFloat(fila['Precio Venta ($)'] ?? fila['Precio Venta'] ?? fila['Venta'] ?? fila['precio_venta'] ?? 0) || 0;
+
+      const existente = mapaPorCodigo[codigo];
+      const id = existente ? existente.id : crypto.randomUUID();
+
+      await db.repuestos.put({
+        id,
+        codigo,
+        nombre,
+        marca_compatible: compat,
+        categoria: 'General',
+        foto: existente?.foto || null,
+        precio_compra: compra,
+        precio_venta: venta,
+        stock_actual: existente ? Math.max(0, existente.stock_actual + cantidad) : cantidad,
+        stock_minimo: 3,
+        created_at: existente?.created_at || ahora,
+        updated_at: ahora,
+        updated_by: sesion.usuario.id,
+        deleted_at: null,
+        sincronizado: 0
+      });
+      productosInsertados++;
+    }
+
+    // Si el Excel también trae una hoja "Gastos", importa los gastos nuevos
+    let gastosInsertados = 0;
+    const nombreHojaGastos = wb.SheetNames.find(n => n.toLowerCase().includes('gastos'));
+    if (nombreHojaGastos) {
+      const filasGastos = XLSX.utils.sheet_to_json(wb.Sheets[nombreHojaGastos] || {});
+      for (const fg of filasGastos) {
+        const desc = fg['Descripción'] ?? fg['Descripcion'] ?? fg['descripcion'];
+        const monto = parseFloat(fg['Monto ($)'] ?? fg['Monto'] ?? fg['monto'] ?? 0) || 0;
+        if (!desc || monto <= 0) continue;
+
+        await db.gastos.put({
+          id: crypto.randomUUID(),
+          usuario_id: sesion.usuario.id,
+          categoria: String(fg['Categoría'] ?? fg['Categoria'] ?? 'Otros').trim(),
+          descripcion: String(desc).trim(),
+          monto,
+          metodo_pago: String(fg['Método Pago'] ?? fg['Metodo Pago'] ?? 'Efectivo').trim(),
+          created_at: ahora,
+          updated_at: ahora,
+          sincronizado: 0
+        });
+        gastosInsertados++;
+      }
+    }
+
+    await registrarAuditoria('repuestos', crypto.randomUUID(), 'IMPORTAR_EXCEL', null, {
+      codigo: 'EXCEL',
+      nombre: `Importación Excel (${productosInsertados} productos, ${gastosInsertados} gastos)`,
+      cantidad: productosInsertados,
+      venta: 0
+    });
+
+    await renderizarTodo();
+    alert(`Importación completada:\n• ${productosInsertados} productos cargados al inventario.\n${gastosInsertados > 0 ? `• ${gastosInsertados} gastos cargados.\n` : ''}Sincronizando con la nube...`);
+    sincronizarDatos();
+  } catch (err) {
+    alert(`No se pudo leer el archivo de Excel: ${err.message}`);
+  }
 }
 
 // =============================================================================
@@ -1588,14 +1839,11 @@ async function crearNuevoUsuario(e) {
   }
 }
 
-/**
- * Convierte el objeto JSON de detalle de auditoría en un texto legible para el administrador.
- */
 function formatearDetalleLog(accion, det) {
   if (!det) return '';
   if (typeof det === 'string') return det;
 
-  if (accion === 'CREAR_REPUESTO' || accion === 'REINGRESO_PRODUCTO' || accion === 'MODIFICAR_PRODUCTO') {
+  if (accion === 'CREAR_REPUESTO' || accion === 'REINGRESO_PRODUCTO' || accion === 'MODIFICAR_PRODUCTO' || accion === 'IMPORTAR_EXCEL') {
     const cant = det.cantidad ?? det.stock ?? det.stock_actual ?? 0;
     const venta = det.venta ?? det.precio_venta ?? 0;
     return `${det.nombre || ''} (Cód: ${det.codigo || '-'}) • Cantidad: ${cant} • Venta: $${Number(venta).toLocaleString('es-CO')}`;
@@ -1609,6 +1857,7 @@ function formatearDetalleLog(accion, det) {
   }
   if (
     accion === 'VENTA_REGISTRADA' ||
+    accion === 'VENTA_EDITADA' ||
     accion === 'PAGO_PENDIENTE_REGISTRADO' ||
     accion === 'SUMA_PAGO_PENDIENTE' ||
     accion === 'PAGO_PENDIENTE_COBRADO' ||
@@ -1624,9 +1873,6 @@ function formatearDetalleLog(accion, det) {
   return JSON.stringify(det);
 }
 
-/**
- * Función maestra que actualiza todas las listas, tablas, gráficas y contadores de la aplicación.
- */
 async function renderizarTodo() {
   const sesion = getSession();
   if (!sesion) return;
@@ -1639,7 +1885,7 @@ async function renderizarTodo() {
   // 0. Actualiza el Dashboard de Inicio
   await renderizarDashboardInicio(repuestos);
 
-  // 1. Actualiza la lista de productos disponibles en Punto de Venta (POS)
+  // 1. Actualiza la lista paginada de productos disponibles en Punto de Venta (8 por página)
   const disponiblesPOS = repuestos.filter(r =>
     r.stock_actual > 0 &&
     (
@@ -1649,9 +1895,15 @@ async function renderizarTodo() {
     )
   );
 
+  const totalPaginasPOS = Math.max(1, Math.ceil(disponiblesPOS.length / PRODUCTOS_POR_PAGINA_POS));
+  if (paginaPOSActual > totalPaginasPOS) paginaPOSActual = totalPaginasPOS;
+
+  const inicioSlice = (paginaPOSActual - 1) * PRODUCTOS_POR_PAGINA_POS;
+  const paginaActualItems = disponiblesPOS.slice(inicioSlice, inicioSlice + PRODUCTOS_POR_PAGINA_POS);
+
   const posLista = document.getElementById('pos-resultados');
   posLista.innerHTML = disponiblesPOS.length === 0 ? '<p style="color:var(--muted);">No hay productos disponibles con cantidad mayor a 0.</p>' : '';
-  disponiblesPOS.forEach(r => {
+  paginaActualItems.forEach(r => {
     const cantClass = r.stock_actual <= r.stock_minimo ? 'stock-low' : '';
     const imgHtml = r.foto ? `<img src="${r.foto}" class="prod-thumb" alt="${r.nombre}">` : '';
     posLista.innerHTML += `
@@ -1669,6 +1921,19 @@ async function renderizarTodo() {
         </div>
       </div>`;
   });
+
+  // Actualiza barra de paginación POS
+  const pagBar = document.getElementById('pos-paginacion');
+  if (pagBar) {
+    if (disponiblesPOS.length > PRODUCTOS_POR_PAGINA_POS) {
+      pagBar.classList.remove('hidden');
+      document.getElementById('pos-pagina-info').textContent = `Página ${paginaPOSActual} de ${totalPaginasPOS}`;
+      document.getElementById('btn-pos-anterior').disabled = paginaPOSActual <= 1;
+      document.getElementById('btn-pos-siguiente').disabled = paginaPOSActual >= totalPaginasPOS;
+    } else {
+      pagBar.classList.add('hidden');
+    }
+  }
 
   // 2. Actualiza las tablas de Ventas y Pagos Pendientes
   await renderizarTablaVentasYPendientes();
@@ -1781,7 +2046,7 @@ async function renderizarTodo() {
 }
 
 // =============================================================================
-// SECCIÓN 10: NAVEGACIÓN TÁCTIL HORIZONTAL (SWIPE CON DEDO O RATÓN)
+// SECCIÓN 10: NAVEGACIÓN TÁCTIL HORIZONTAL Y SELECTOR CUADRITOS AZULES
 // =============================================================================
 
 const ORDEN_TABS = [
@@ -1812,21 +2077,14 @@ function cambiarTabPorDireccion(direccion) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-/**
- * Función autoejecutable (IIFE) que escucha deslizamientos horizontales (swipe) en pantallas táctiles,
- * arrastres con mouse y deslizamiento del dedo sobre la barra inferior para cambiar de pestaña.
- */
 (function inicializarGestosHorizontales() {
   let inicioX = 0;
   let inicioY = 0;
   let gestoValido = false;
 
-  // Ignora el gesto si empezó dentro de un campo de texto, botón o tabla desplazable horizontalmente
   const esElementoInteractivo = (target) => {
     if (!target) return false;
-    return Boolean(
-      target.closest('input, select, textarea, button, a, .table-responsive')
-    );
+    return Boolean(target.closest('input, select, textarea, button, a, .table-responsive'));
   };
 
   document.addEventListener('touchstart', (e) => {
@@ -1846,49 +2104,12 @@ function cambiarTabPorDireccion(direccion) {
     const deltaX = e.changedTouches[0].clientX - inicioX;
     const deltaY = e.changedTouches[0].clientY - inicioY;
 
-    // Cambia de pestaña solo si el movimiento horizontal supera 55px y es claramente más horizontal que vertical
     if (Math.abs(deltaX) > 55 && Math.abs(deltaX) > Math.abs(deltaY) * 1.4) {
       cambiarTabPorDireccion(deltaX < 0 ? 1 : -1);
     }
   }, { passive: true });
-
-  // Soporte equivalente para arrastre con puntero en escritorio
-  document.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'touch' || e.button !== 0 || esElementoInteractivo(e.target)) {
-      gestoValido = false;
-      return;
-    }
-    inicioX = e.clientX;
-    inicioY = e.clientY;
-    gestoValido = true;
-  });
-
-  document.addEventListener('pointerup', (e) => {
-    if (e.pointerType === 'touch' || !gestoValido) return;
-    gestoValido = false;
-
-    const deltaX = e.clientX - inicioX;
-    const deltaY = e.clientY - inicioY;
-
-    if (Math.abs(deltaX) > 70 && Math.abs(deltaX) > Math.abs(deltaY) * 1.5) {
-      cambiarTabPorDireccion(deltaX < 0 ? 1 : -1);
-    }
-  });
-
-  // Permite deslizar el dedo directamente por encima de los botones de la barra inferior
-  const bottomNav = document.querySelector('.bottom-nav');
-  if (bottomNav) {
-    bottomNav.addEventListener('pointermove', (e) => {
-      if (e.buttons !== 1 && e.pointerType !== 'touch') return;
-      const elemBajoPuntero = document.elementFromPoint(e.clientX, e.clientY);
-      const btn = elemBajoPuntero?.closest('.bottom-nav button');
-      if (btn && !btn.classList.contains('active')) {
-        btn.click();
-      }
-    });
-  }
 })();
-// LÓGICA DEL SELECTOR CON CUADRITOS AZULES
+
 function abrirSelectorMetodo() {
   const valorActual = document.getElementById("gasto-metodo").value;
   document.querySelectorAll("#modal-selector-metodo .custom-select-option").forEach((opcion) => {

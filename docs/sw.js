@@ -7,7 +7,7 @@
  */
 
 // Nombre y versión de la caché; cambiar este nombre obliga a actualizar los archivos en los dispositivos
-const CACHE_NAME = 'guadanas-pos-v18';
+const CACHE_NAME = 'guadanas-pos-v19';
 
 // Lista de recursos esenciales que se guardarán en el dispositivo para uso sin internet
 const ASSETS = [
