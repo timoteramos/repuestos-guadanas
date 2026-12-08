@@ -111,25 +111,53 @@ async function sincronizarDatos(esManual = false) {
       await db.repuestos_eliminados.bulkDelete(eliminadosPendientes.map(e => e.id));
     }
 
-    // 3. Sube ventas pendientes de 1 en 1
+    // 3. Sube ventas pendientes de 1 en 1 con payload normalizado
     const ventasPendientes = await db.ventas.where('sincronizado').equals(0).toArray();
     for (const v of ventasPendientes) {
-      v.detalles = await db.detalle_ventas.where('venta_id').equals(v.id).toArray();
+      const detallesRaw = await db.detalle_ventas.where('venta_id').equals(v.id).toArray();
+      const ventaLimpia = {
+        id: String(v.id),
+        usuario_id: sesion.usuario.id,
+        cliente_nombre: v.cliente_nombre || 'Mostrador',
+        metodo_pago: v.metodo_pago || 'Efectivo',
+        total: Number(v.total || 0),
+        estado: v.estado || 'COMPLETADA',
+        created_at: v.created_at,
+        updated_at: v.updated_at || v.created_at,
+        detalles: detallesRaw.map(d => ({
+          id: String(d.id),
+          venta_id: String(v.id),
+          repuesto_id: d.repuesto_id ? String(d.repuesto_id) : null,
+          cantidad: Number(d.cantidad || 1),
+          precio_unitario: Number(d.precio_unitario || 0),
+          subtotal: Number(d.subtotal || 0)
+        }))
+      };
       await enviarLotePush(
         sesion,
-        { repuestos: [], eliminados: [], ventas: [v], gastos: [], auditoria: [] },
+        { repuestos: [], eliminados: [], ventas: [ventaLimpia], gastos: [], auditoria: [] },
         `Venta cliente: ${v.cliente_nombre || 'Mostrador'} ($${v.total})`
       );
       await db.ventas.update(v.id, { sincronizado: 1 });
       if (typeof renderizarTodo === 'function') await renderizarTodo();
     }
 
-    // 4. Sube gastos pendientes de 1 en 1
+    // 4. Sube gastos pendientes de 1 en 1 con payload normalizado
     const gastosPendientes = await db.gastos.where('sincronizado').equals(0).toArray();
     for (const g of gastosPendientes) {
+      const gastoLimpio = {
+        id: String(g.id),
+        usuario_id: sesion.usuario.id,
+        categoria: g.categoria || 'Otros',
+        descripcion: g.descripcion || '',
+        monto: Number(g.monto || 0),
+        metodo_pago: g.metodo_pago || 'Efectivo',
+        created_at: g.created_at,
+        updated_at: g.updated_at || g.created_at
+      };
       await enviarLotePush(
         sesion,
-        { repuestos: [], eliminados: [], ventas: [], gastos: [g], auditoria: [] },
+        { repuestos: [], eliminados: [], ventas: [], gastos: [gastoLimpio], auditoria: [] },
         `Gasto: ${g.descripcion || g.categoria} ($${g.monto})`
       );
       await db.gastos.update(g.id, { sincronizado: 1 });

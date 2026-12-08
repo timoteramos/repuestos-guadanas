@@ -549,13 +549,13 @@ def sync_push(
                 marca_compatible=r.marca_compatible or "",
                 categoria=r.categoria or "General",
                 foto=r.foto,
-                precio_compra=r.precio_compra,
-                precio_venta=r.precio_venta,
-                stock_actual=max(0, r.stock_actual),
-                stock_minimo=r.stock_minimo,
+                precio_compra=float(r.precio_compra or 0),
+                precio_venta=float(r.precio_venta or 0),
+                stock_actual=max(0, int(r.stock_actual or 0)),
+                stock_minimo=int(r.stock_minimo or 3),
                 created_at=r.created_at or r.updated_at,
                 updated_at=r.updated_at,
-                updated_by=a_uuid(r.updated_by) if r.updated_by else usuario.id,
+                updated_by=usuario.id,
                 deleted_at=r.deleted_at,
             )
             db.add(nuevo_rep)
@@ -568,10 +568,10 @@ def sync_push(
                 existente.categoria = r.categoria or "General"
                 if r.foto is not None:
                     existente.foto = r.foto
-                existente.precio_compra = r.precio_compra
-                existente.precio_venta = r.precio_venta
-                existente.stock_actual = max(0, r.stock_actual)
-                existente.stock_minimo = r.stock_minimo
+                existente.precio_compra = float(r.precio_compra or 0)
+                existente.precio_venta = float(r.precio_venta or 0)
+                existente.stock_actual = max(0, int(r.stock_actual or 0))
+                existente.stock_minimo = int(r.stock_minimo or 3)
                 existente.updated_at = r.updated_at
                 existente.deleted_at = r.deleted_at
                 procesados["repuestos"] += 1
@@ -592,7 +592,7 @@ def sync_push(
 
     db.flush()
 
-    # 3. Procesa ventas nuevas o actualizadas
+    # 3. Procesa ventas nuevas o actualizadas (forzando usuario.id autenticado)
     for v in payload.ventas:
         venta_id = a_uuid(v.id)
         venta_existente = db.query(Venta).filter(Venta.id == venta_id, Venta.negocio_id == neg_id).first()
@@ -600,11 +600,11 @@ def sync_push(
             nueva_venta = Venta(
                 id=venta_id,
                 negocio_id=neg_id,
-                usuario_id=a_uuid(v.usuario_id) if v.usuario_id else usuario.id,
-                cliente_nombre=v.cliente_nombre,
-                metodo_pago=v.metodo_pago,
-                total=v.total,
-                estado=v.estado,
+                usuario_id=usuario.id,
+                cliente_nombre=v.cliente_nombre or "Mostrador",
+                metodo_pago=v.metodo_pago or "Efectivo",
+                total=float(v.total or 0),
+                estado=v.estado or "COMPLETADA",
                 created_at=v.created_at,
                 updated_at=v.updated_at,
             )
@@ -614,7 +614,10 @@ def sync_push(
             for d in v.detalles:
                 if not d.repuesto_id:
                     continue
-                rep_det_id = a_uuid(d.repuesto_id)
+                try:
+                    rep_det_id = a_uuid(d.repuesto_id)
+                except Exception:
+                    continue
                 rep = db.query(Repuesto).filter(Repuesto.id == rep_det_id, Repuesto.negocio_id == neg_id).first()
                 if not rep:
                     continue
@@ -623,28 +626,31 @@ def sync_push(
                         id=a_uuid(d.id),
                         venta_id=venta_id,
                         repuesto_id=rep_det_id,
-                        cantidad=d.cantidad,
-                        precio_unitario=d.precio_unitario,
-                        subtotal=d.subtotal,
+                        cantidad=int(d.cantidad or 1),
+                        precio_unitario=float(d.precio_unitario or 0),
+                        subtotal=float(d.subtotal or 0),
                     )
                 )
-                rep.stock_actual = max(0, rep.stock_actual - d.cantidad)
+                rep.stock_actual = max(0, rep.stock_actual - int(d.cantidad or 1))
                 rep.updated_at = v.updated_at
             procesados["ventas"] += 1
         else:
-            if v.updated_at > venta_existente.updated_at:
-                venta_existente.cliente_nombre = v.cliente_nombre
-                venta_existente.total = v.total
-                venta_existente.estado = v.estado
-                venta_existente.metodo_pago = v.metodo_pago
+            if v.updated_at >= venta_existente.updated_at:
+                venta_existente.cliente_nombre = v.cliente_nombre or "Mostrador"
+                venta_existente.total = float(v.total or 0)
+                venta_existente.estado = v.estado or "COMPLETADA"
+                venta_existente.metodo_pago = v.metodo_pago or "Efectivo"
                 venta_existente.updated_at = v.updated_at
                 for d in v.detalles:
                     if not d.repuesto_id:
                         continue
-                    det_id = a_uuid(d.id)
+                    try:
+                        det_id = a_uuid(d.id)
+                        rep_det_id = a_uuid(d.repuesto_id)
+                    except Exception:
+                        continue
                     det_existente = db.query(DetalleVenta).filter(DetalleVenta.id == det_id).first()
                     if not det_existente:
-                        rep_det_id = a_uuid(d.repuesto_id)
                         rep = db.query(Repuesto).filter(Repuesto.id == rep_det_id, Repuesto.negocio_id == neg_id).first()
                         if not rep:
                             continue
@@ -653,20 +659,20 @@ def sync_push(
                                 id=det_id,
                                 venta_id=venta_id,
                                 repuesto_id=rep_det_id,
-                                cantidad=d.cantidad,
-                                precio_unitario=d.precio_unitario,
-                                subtotal=d.subtotal,
+                                cantidad=int(d.cantidad or 1),
+                                precio_unitario=float(d.precio_unitario or 0),
+                                subtotal=float(d.subtotal or 0),
                             )
                         )
-                        rep.stock_actual = max(0, rep.stock_actual - d.cantidad)
+                        rep.stock_actual = max(0, rep.stock_actual - int(d.cantidad or 1))
                         rep.updated_at = v.updated_at
                     else:
-                        det_existente.cantidad = d.cantidad
-                        det_existente.precio_unitario = d.precio_unitario
-                        det_existente.subtotal = d.subtotal
+                        det_existente.cantidad = int(d.cantidad or 1)
+                        det_existente.precio_unitario = float(d.precio_unitario or 0)
+                        det_existente.subtotal = float(d.subtotal or 0)
                 procesados["ventas"] += 1
 
-    # 4. Procesa gastos nuevos
+    # 4. Procesa gastos nuevos (forzando usuario.id autenticado)
     for g in payload.gastos:
         gasto_id = a_uuid(g.id)
         if not db.query(Gasto).filter(Gasto.id == gasto_id, Gasto.negocio_id == neg_id).first():
@@ -674,11 +680,11 @@ def sync_push(
                 Gasto(
                     id=gasto_id,
                     negocio_id=neg_id,
-                    usuario_id=a_uuid(g.usuario_id) if g.usuario_id else usuario.id,
+                    usuario_id=usuario.id,
                     categoria=g.categoria,
                     descripcion=g.descripcion,
-                    monto=g.monto,
-                    metodo_pago=g.metodo_pago,
+                    monto=float(g.monto or 0),
+                    metodo_pago=g.metodo_pago or "Efectivo",
                     created_at=g.created_at,
                     updated_at=g.updated_at,
                 )
@@ -693,7 +699,7 @@ def sync_push(
                 AuditoriaLog(
                     id=log_id,
                     negocio_id=neg_id,
-                    usuario_id=a_uuid(a.usuario_id) if a.usuario_id else usuario.id,
+                    usuario_id=usuario.id,
                     tabla_afectada=a.tabla_afectada,
                     registro_id=a.registro_id,
                     accion=a.accion,
