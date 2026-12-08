@@ -166,6 +166,16 @@ class AuditoriaLog(Base):
 
 
 Base.metadata.create_all(bind=engine)
+from sqlalchemy import text
+
+with engine.begin() as conn:
+    conn.execute(text("ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS negocio_origen_id UUID;"))
+    conn.execute(text("ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS rol_origen VARCHAR(20);"))
+    conn.execute(text("ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS invitacion_negocio_id UUID;"))
+    conn.execute(text("ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS invitacion_rol VARCHAR(20);"))
+    conn.execute(text("ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS invitacion_remitente VARCHAR(120);"))
+    conn.execute(text("ALTER TABLE repuestos ADD COLUMN IF NOT EXISTS updated_by UUID;"))
+    conn.execute(text("ALTER TABLE repuestos ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;"))
 
 
 # ==============================================================================
