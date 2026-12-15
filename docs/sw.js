@@ -7,7 +7,7 @@
  */
 
 // Nombre y versión de la caché; cambiar este nombre obliga a actualizar los archivos en los dispositivos
-const CACHE_NAME = 'guadanas-pos-v25';
+const CACHE_NAME = 'taller-guaranas-v30';
 
 // Lista de recursos esenciales que se guardarán en el dispositivo para uso sin internet
 const ASSETS = [
@@ -18,6 +18,7 @@ const ASSETS = [
   './js/db.js',
   './js/sync.js',
   './js/app.js',
+  './icono-taller.jpeg',
   'https://unpkg.com/dexie@4.0.8/dist/dexie.js',
   'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js'
 ];

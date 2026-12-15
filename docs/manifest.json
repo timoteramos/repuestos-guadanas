@@ -1,17 +1,17 @@
 {
-  "_comentario_archivo": "PROPÓSITO DEL ARCHIVO: Archivo de manifiesto Web App (PWA) que define el nombre, colores, modo de pantalla completa e ícono cuando el usuario instala la aplicación en su teléfono Android/iOS o computadora.",
-  "name": "Repuestos Guadañas POS",
-  "short_name": "Guadañas POS",
-  "description": "Sistema de inventario, ventas y auditoría offline para repuestos de guadañas",
+  "name": "Taller de Guarañas",
+  "short_name": "Taller de Guarañas",
+  "description": "Sistema de inventario, ventas y auditoría offline para Taller de Guarañas",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#0d0406",
   "theme_color": "#0d0406",
   "icons": [
     {
-      "src": "https://cdn-icons-png.flaticon.com/512/3659/3659898.png",
+      "src": "./icono-taller.jpg",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/jpeg",
+      "purpose": "any maskable"
     }
   ]
 }
