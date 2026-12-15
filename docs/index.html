@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Taller de Guadañas</title>
   <link rel="manifest" href="./manifest.json">
-  <meta name="theme-color" content="#16a34a">
+  <meta name="theme-color" content="#dc2626">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Taller Guadañas">
@@ -16,71 +16,108 @@
 </head>
 <body>
 
-  <!-- PANTALLA DE LOGIN Y CREACIÓN DE CUENTA NUEVA -->
-  <div id="view-login" class="container" style="margin-top: 32px;">
-    <div id="box-login" class="card form-compact-card">
-      <h2 style="margin-top:0;">Taller de Guadañas</h2>
-      <p style="color:var(--muted); font-size:14px;">Inicia sesión con tu cuenta para gestionar tu inventario y ventas en línea o sin internet.</p>
-      <form onsubmit="iniciarSesion(event)">
-        <label class="field-label" for="login-email">Correo electrónico registrado</label>
-        <input type="email" id="login-email" placeholder="Ej. taller@correo.com" required>
+  <!-- =========================================================================
+       PANTALLA DE ACCESO (ESTILO NEÓN ROJO CON CORTE DIAGONAL DEL VIDEO 1)
+       ========================================================================= -->
+  <div id="view-login" class="auth-stage">
+    <div class="circuit-bg" aria-hidden="true"></div>
 
-        <label class="field-label" for="login-pass">Contraseña de acceso</label>
-        <div class="password-wrapper">
-          <input type="password" id="login-pass" placeholder="Escribe tu contraseña" required>
-          <button type="button" class="btn-toggle-pass" onclick="toggleVisibilidadPassword('login-pass', this)">Mostrar</button>
+    <div id="auth-card-wrapper" class="auth-glass-card">
+      <!-- PANEL 1: INICIAR SESIÓN -->
+      <div id="box-login" class="auth-split-view">
+        <div class="auth-form-side">
+          <h2 class="auth-title">Iniciar Sesión</h2>
+          <form onsubmit="iniciarSesion(event)">
+            <div class="auth-input-group">
+              <span class="auth-icon">✉️</span>
+              <input type="email" id="login-email" placeholder="Correo electrónico" required>
+            </div>
+
+            <div class="auth-input-group">
+              <span class="auth-icon">🔒</span>
+              <input type="password" id="login-pass" placeholder="Contraseña" required>
+              <button type="button" class="btn-toggle-pass-neon" onclick="toggleVisibilidadPassword('login-pass', this)">Ver</button>
+            </div>
+
+            <button type="submit" class="btn-red-glow">Entrar al Sistema</button>
+          </form>
+
+          <div id="login-error" class="error-box hidden"></div>
+
+          <p class="auth-switch-text">
+            ¿No tienes una cuenta?
+            <a href="javascript:void(0)" onclick="mostrarFormularioRegistroPublico(true)">Regístrate aquí</a>
+          </p>
         </div>
-        <button type="submit">Entrar al Sistema</button>
-      </form>
-      <div id="login-error" class="error-box hidden"></div>
-      <hr style="border:none; border-top:1px solid var(--border); margin:14px 0;">
-      <p style="font-size:13px; color:var(--muted); margin-bottom:8px;">¿Eres nuevo y quieres tu propio espacio privado?</p>
-      <button type="button" class="secondary" style="margin-bottom:0;" onclick="mostrarFormularioRegistroPublico(true)">Crear Cuenta de Administrador</button>
-    </div>
 
-    <div id="box-register" class="card form-compact-card hidden">
-      <h2 style="margin-top:0;">Crear Cuenta Nueva</h2>
-      <p style="color:var(--muted); font-size:13px;">Tu cuenta tendrá su propio inventario, ventas y gastos totalmente independientes y privados.</p>
-      <form onsubmit="registrarCuentaNueva(event)">
-        <label class="field-label" for="reg-nombre">Nombre del encargado o del taller</label>
-        <input type="text" id="reg-nombre" placeholder="Ej. Taller El Motor" required>
-
-        <label class="field-label" for="reg-email">Correo electrónico para iniciar sesión</label>
-        <input type="email" id="reg-email" placeholder="Ej. micorreo@gmail.com" required>
-
-        <label class="field-label" for="reg-pass">Crea una contraseña segura</label>
-        <div class="password-wrapper">
-          <input type="password" id="reg-pass" placeholder="Letras y números" required>
-          <button type="button" class="btn-toggle-pass" onclick="toggleVisibilidadPassword('reg-pass', this)">Mostrar</button>
+        <div class="auth-welcome-side welcome-right">
+          <div class="auth-diagonal-bg"></div>
+          <div class="auth-welcome-content">
+            <h2>¡BIENVENIDO<br>DE NUEVO!</h2>
+            <p>Para mantenerte conectado con tu taller, inicia sesión con tus datos personales.</p>
+          </div>
         </div>
-        <small class="pass-hint">La contraseña tiene que tener números y mínimo una letra.</small>
-        <button type="submit">Crear mi Cuenta y Entrar</button>
-      </form>
-      <div id="reg-error" class="error-box hidden"></div>
-      <button type="button" class="secondary" style="margin-bottom:0;" onclick="mostrarFormularioRegistroPublico(false)">Ya tengo cuenta — Volver a Iniciar Sesión</button>
+      </div>
+
+      <!-- PANEL 2: CREAR CUENTA NUEVA -->
+      <div id="box-register" class="auth-split-view reverse hidden">
+        <div class="auth-welcome-side welcome-left">
+          <div class="auth-diagonal-bg left-diag"></div>
+          <div class="auth-welcome-content">
+            <h2>¡HOLA,<br>AMIGO!</h2>
+            <p>Ingresa los datos de tu taller para comenzar a gestionar tu inventario y ventas con nosotros.</p>
+          </div>
+        </div>
+
+        <div class="auth-form-side">
+          <h2 class="auth-title">Crear Cuenta</h2>
+          <form onsubmit="registrarCuentaNueva(event)">
+            <div class="auth-input-group">
+              <span class="auth-icon">👤</span>
+              <input type="text" id="reg-nombre" placeholder="Nombre del taller o encargado" required>
+            </div>
+
+            <div class="auth-input-group">
+              <span class="auth-icon">✉️</span>
+              <input type="email" id="reg-email" placeholder="Correo electrónico" required>
+            </div>
+
+            <div class="auth-input-group">
+              <span class="auth-icon">🔒</span>
+              <input type="password" id="reg-pass" placeholder="Contraseña (letras y números)" required>
+              <button type="button" class="btn-toggle-pass-neon" onclick="toggleVisibilidadPassword('reg-pass', this)">Ver</button>
+            </div>
+            <small class="pass-hint-neon">Debe incluir números y mínimo una letra.</small>
+
+            <button type="submit" class="btn-red-glow">Crear Cuenta</button>
+          </form>
+
+          <div id="reg-error" class="error-box hidden"></div>
+
+          <p class="auth-switch-text">
+            ¿Ya tienes una cuenta?
+            <a href="javascript:void(0)" onclick="mostrarFormularioRegistroPublico(false)">Inicia Sesión</a>
+          </p>
+        </div>
+      </div>
     </div>
   </div>
 
-  <!-- APLICACIÓN PRINCIPAL -->
+  <!-- =========================================================================
+       APLICACIÓN PRINCIPAL (ESTILO DASHBOARD VIDRIO ROJO / CORAL DEL VIDEO 2)
+       ========================================================================= -->
   <div id="app-shell" class="hidden">
     <header class="topbar">
-      <div>
-        <strong style="display:block;">Taller de Guadañas</strong>
-        <small id="user-info" style="color:#94a3b8;"></small>
-      </div>
-      <div style="display:flex; gap:8px; align-items:center;">
-        <span id="net-status" class="badge online">En línea</span>
-        <button id="btn-sync" class="small secondary" onclick="sincronizarDatos(true)">Sincronizar</button>
-      </div>
-    </header>
-
-    <div class="desktop-layout">
-      <!-- NAVEGACIÓN FIJA -->
-      <nav class="bottom-nav">
-        <div class="sidebar-brand">
-          <strong>Taller Guadañas</strong>
-          <small>Panel de Gestión</small>
+      <div class="brand-header-box">
+        <span class="brand-dot">⚙️</span>
+        <div>
+          <strong style="display:block; letter-spacing:0.2px;">Taller de Guadañas</strong>
+          <small id="user-info" style="color:rgba(255,255,255,0.78);"></small>
         </div>
+      </div>
+
+      <!-- NAVEGACIÓN SUPERIOR TIPO PÍLDORA EN COMPUTADOR / INFERIOR EN CELULAR -->
+      <nav class="bottom-nav">
         <button id="nav-inicio" class="active" onclick="mostrarTab('tab-inicio', this)">
           <span class="nav-icon">🏠</span>
           <span class="nav-text">Inicio</span>
@@ -103,12 +140,19 @@
         </button>
       </nav>
 
+      <div style="display:flex; gap:8px; align-items:center;">
+        <span id="net-status" class="badge online">En línea</span>
+        <button id="btn-sync" class="small btn-glass-sync" onclick="sincronizarDatos(true)">Sincronizar</button>
+      </div>
+    </header>
+
+    <div class="desktop-layout">
       <main class="container">
-        <!-- PESTAÑA 1: INICIO -->
+        <!-- PESTAÑA 1: INICIO (ESTADÍSTICAS Y CONTROL) -->
         <section id="tab-inicio" class="tab-content">
-          <div id="banner-invitacion" class="card hidden" style="border-left: 5px solid #0284c7; background: #eff6ff;">
-            <h3 style="margin-top:0; margin-bottom:6px; color:#0f172a;">Invitación a Equipo de Trabajo</h3>
-            <p id="texto-invitacion" style="margin:0 0 12px 0; font-size:13.5px; color:#1e293b;"></p>
+          <div id="banner-invitacion" class="card hidden" style="border-left: 5px solid #e11d48; background: rgba(255,255,255,0.92);">
+            <h3 style="margin-top:0; margin-bottom:6px; color:#1f1216;">Invitación a Equipo de Trabajo</h3>
+            <p id="texto-invitacion" style="margin:0 0 12px 0; font-size:13.5px; color:#3f2a30;"></p>
             <div class="btn-group-inline">
               <button type="button" style="margin-bottom:0;" onclick="responderInvitacionEquipo(true)">Aceptar y Unirme</button>
               <button type="button" class="secondary" style="margin-bottom:0;" onclick="responderInvitacionEquipo(false)">Rechazar</button>
@@ -116,51 +160,56 @@
           </div>
 
           <div class="welcome-banner">
-            <h2 id="inicio-saludo" style="margin:0 0 6px 0; font-size:20px;">¡Bienvenido a tu sistema de gestión!</h2>
-            <p style="margin:0; font-size:13.5px; color:#cbd5e1; line-height:1.45;">
-              Controla tu dinero disponible en caja acumulado, tus ganancias netas del mes y del día, el valor invertido en inventario y tus repuestos por agotarse.
-            </p>
+            <div class="welcome-banner-top">
+              <div>
+                <span class="pill-tag">PANEL GENERAL</span>
+                <h2 id="inicio-saludo" style="margin:6px 0 4px 0; font-size:24px;">Tus Estadísticas</h2>
+                <p style="margin:0; font-size:13.5px; color:rgba(255,255,255,0.85); line-height:1.45;">
+                  Controla tu dinero disponible en caja acumulado, ganancias netas del mes y del día, valor del inventario y repuestos por agotarse.
+                </p>
+              </div>
+              <div class="action-bar-compact" style="margin-top:8px;">
+                <button type="button" class="btn-glass-light" style="margin-bottom:0;" onclick="abrirVistaVentasPendientes()">
+                  📋 Registro de Ventas y Pagos Pendientes
+                </button>
+              </div>
+            </div>
           </div>
 
-          <div class="action-bar-compact">
-            <button type="button" class="secondary" style="margin-bottom:14px;" onclick="abrirVistaVentasPendientes()">
-              Registro de Ventas y Pagos Pendientes
-            </button>
-          </div>
-
+          <!-- TARJETAS KPI ESTILO GLASSMORPHISM DEL VIDEO 2 -->
           <div class="kpi-grid">
-            <div class="card" style="border-left: 5px solid #059669; background: #f0fdf4;">
-              <small style="color:#065f46; font-weight:700; text-transform:uppercase;">Dinero disponible en caja (Acumulado total)</small>
-              <div id="inicio-caja-acumulada" style="font-size:28px; font-weight:800; color:#059669; margin-top:4px;">$0</div>
-              <small style="color:#047857;">Saldo histórico continuo (nunca se reinicia)</small>
+            <div class="card kpi-highlight-crimson">
+              <small class="kpi-eyebrow">Dinero disponible en caja (Acumulado total)</small>
+              <div id="inicio-caja-acumulada" class="kpi-big-number">$0</div>
+              <small class="kpi-sub">Saldo histórico continuo (nunca se reinicia)</small>
             </div>
 
-            <div class="card" style="border-left: 5px solid #2563eb; background: #eff6ff;">
-              <small style="color:#1e40af; font-weight:700; text-transform:uppercase;">Ingreso neto de todo el mes</small>
-              <div id="inicio-ingreso-neto-mes" style="font-size:28px; font-weight:800; color:#2563eb; margin-top:4px;">$0</div>
-              <small id="inicio-nombre-mes" style="color:#1d4ed8;">Ganancia neta acumulada del mes actual</small>
+            <div class="card kpi-glass">
+              <small class="kpi-eyebrow">Ingreso neto de todo el mes</small>
+              <div id="inicio-ingreso-neto-mes" class="kpi-big-number">$0</div>
+              <small id="inicio-nombre-mes" class="kpi-sub">Ganancia neta acumulada del mes actual</small>
             </div>
 
-            <div class="card kpi-card">
-              <small style="color:var(--muted); font-weight:600; text-transform:uppercase;">Dinero cobrado hoy (Ventas + Abonos)</small>
-              <div id="inicio-total-hoy" style="font-size:25px; font-weight:800; color:var(--primary); margin-top:4px;">$0</div>
-              <small id="inicio-cantidad-ventas-hoy" style="color:var(--muted);">0 ingresos registrados hoy</small>
+            <div class="card kpi-glass">
+              <small class="kpi-eyebrow">Dinero cobrado hoy (Ventas + Abonos)</small>
+              <div id="inicio-total-hoy" class="kpi-big-number">$0</div>
+              <small id="inicio-cantidad-ventas-hoy" class="kpi-sub">0 ingresos registrados hoy</small>
             </div>
 
-            <div class="card" style="border-left: 5px solid var(--danger);">
-              <small style="color:var(--muted); font-weight:600; text-transform:uppercase;">Total gastos de hoy</small>
-              <div id="inicio-gastos-hoy" style="font-size:25px; font-weight:800; color:var(--danger); margin-top:4px;">$0</div>
-              <small id="inicio-cantidad-gastos-hoy" style="color:var(--muted);">0 gastos registrados hoy</small>
+            <div class="card kpi-glass">
+              <small class="kpi-eyebrow">Total gastos de hoy</small>
+              <div id="inicio-gastos-hoy" class="kpi-big-number" style="color:#be123c;">$0</div>
+              <small id="inicio-cantidad-gastos-hoy" class="kpi-sub">0 gastos registrados hoy</small>
             </div>
 
-            <div class="card" style="border-left: 5px solid #0284c7;">
-              <small style="color:var(--muted); font-weight:600; text-transform:uppercase;">Ingresos netos de hoy (Cobrado - Gastos)</small>
-              <div id="inicio-ingresos-hoy" style="font-size:25px; font-weight:800; color:#0284c7; margin-top:4px;">$0</div>
-              <small style="color:var(--muted);">Ganancia neta real del día actual</small>
+            <div class="card kpi-glass">
+              <small class="kpi-eyebrow">Ingresos netos de hoy (Cobrado - Gastos)</small>
+              <div id="inicio-ingresos-hoy" class="kpi-big-number">$0</div>
+              <small class="kpi-sub">Ganancia neta real del día actual</small>
 
               <div class="action-bar-compact" style="margin-top:12px;">
-                <button type="button" id="btn-toggle-ingresos" style="margin-bottom:0; background:#0284c7;" onclick="toggleTablaIngresos()">
-                  Ingresos
+                <button type="button" id="btn-toggle-ingresos" style="margin-bottom:0;" onclick="toggleTablaIngresos()">
+                  Ver Ingresos por Día
                 </button>
               </div>
 
@@ -169,30 +218,32 @@
               </div>
             </div>
 
-            <div class="card admin-only" style="border-left: 5px solid #7c3aed;">
-              <small style="color:var(--muted); font-weight:600; text-transform:uppercase;">Costo total del inventario actual</small>
-              <div id="inicio-costo-inventario" style="font-size:25px; font-weight:800; color:#7c3aed; margin-top:4px;">$0</div>
-              <small id="inicio-unidades-inventario" style="color:var(--muted);">0 unidades en bodega</small>
+            <div class="card kpi-glass admin-only">
+              <small class="kpi-eyebrow">Costo total del inventario actual</small>
+              <div id="inicio-costo-inventario" class="kpi-big-number">$0</div>
+              <small id="inicio-unidades-inventario" class="kpi-sub">0 unidades en bodega</small>
             </div>
           </div>
 
-          <div class="card">
-            <h3 style="margin-top:0; margin-bottom:4px;">Ingresos Netos de la Semana (Últimos 7 días)</h3>
-            <small style="color:var(--muted);">Dinero cobrado menos gastos por día (sin contar fiados no pagados)</small>
-            <div id="inicio-grafica-semana" class="chart-bars"></div>
-          </div>
+          <div class="dashboard-bottom-grid">
+            <div class="card">
+              <h3 style="margin-top:0; margin-bottom:4px;">Analítica Semanal (Últimos 7 días)</h3>
+              <small style="color:var(--muted);">Dinero cobrado menos gastos por día (sin contar fiados no pagados)</small>
+              <div id="inicio-grafica-semana" class="chart-bars"></div>
+            </div>
 
-          <div class="card">
-            <h3 style="margin-top:0; margin-bottom:6px;">Productos con Pocas Unidades</h3>
-            <small style="color:var(--muted); display:block; margin-bottom:10px;">Repuestos con 3 unidades o menos en inventario</small>
-            <div id="inicio-pocos-productos"></div>
+            <div class="card">
+              <h3 style="margin-top:0; margin-bottom:6px;">Repuestos con Pocas Unidades</h3>
+              <small style="color:var(--muted); display:block; margin-bottom:10px;">Productos con 3 unidades o menos en bodega</small>
+              <div id="inicio-pocos-productos"></div>
+            </div>
           </div>
         </section>
 
         <!-- VENTANA DEDICADA: REGISTRO DE VENTAS Y PAGOS PENDIENTES -->
         <section id="tab-ventas-pendientes" class="tab-content hidden">
           <div class="action-bar-compact" style="margin-bottom:12px;">
-            <button type="button" class="secondary" style="margin-bottom:0;" onclick="volverAInicio()">← Volver a Inicio</button>
+            <button type="button" class="secondary" style="margin-bottom:0;" onclick="volverAInicio()">← Volver a Estadísticas</button>
           </div>
 
           <div class="card">
@@ -211,12 +262,12 @@
             </div>
 
             <!-- MODAL DE EDICIÓN DE VENTA (SOLO ADMIN) -->
-            <div id="box-editar-venta" class="card form-compact-inner hidden" style="border: 2px solid #2563eb; background:#eff6ff; margin-bottom:12px;">
+            <div id="box-editar-venta" class="card form-compact-inner hidden" style="border: 2px solid #e11d48; background:#fff1f2; margin-bottom:12px;">
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                <strong style="color:#1e3a8a;">Editar Factura / Registro de Venta</strong>
+                <strong style="color:#881337;">Editar Factura / Registro de Venta</strong>
                 <button type="button" class="small secondary" onclick="cerrarBoxEditarVenta()">Cerrar</button>
               </div>
-              <small id="edit-venta-fecha-info" style="display:block; color:#334155; margin-bottom:8px;"></small>
+              <small id="edit-venta-fecha-info" style="display:block; color:#4c1d29; margin-bottom:8px;"></small>
               <input type="hidden" id="edit-venta-id">
 
               <label class="field-label" for="edit-venta-cliente">Nombre del cliente</label>
@@ -244,19 +295,19 @@
 
               <div style="display:flex; justify-content:space-between; align-items:center; margin:10px 0; font-size:16px;">
                 <span>Nuevo Total:</span>
-                <strong id="edit-venta-total-preview" style="color:#1e3a8a;">$0</strong>
+                <strong id="edit-venta-total-preview" style="color:#be123c;">$0</strong>
               </div>
 
-              <button type="button" style="margin-bottom:0; background:#2563eb;" onclick="guardarEdicionVenta()">Guardar Cambios y Recalcular</button>
+              <button type="button" style="margin-bottom:0;" onclick="guardarEdicionVenta()">Guardar Cambios y Recalcular</button>
             </div>
 
             <!-- CAJA DE COBRO TOTAL O PARCIAL DE PAGOS PENDIENTES -->
-            <div id="box-cobro-pendiente" class="card form-compact-inner hidden" style="border: 2px solid var(--primary); background:#f0fdf4; margin-bottom:12px;">
+            <div id="box-cobro-pendiente" class="card form-compact-inner hidden" style="border: 2px solid #e11d48; background:#fff1f2; margin-bottom:12px;">
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-                <strong style="color:#0f172a;">Cobrar Deuda Pendiente</strong>
+                <strong style="color:#881337;">Cobrar Deuda Pendiente</strong>
                 <button type="button" class="small secondary" onclick="cerrarBoxCobroPendiente()">Cerrar</button>
               </div>
-              <p id="cobro-cliente-info" style="font-size:13.5px; margin:0 0 10px 0; color:#1e293b;"></p>
+              <p id="cobro-cliente-info" style="font-size:13.5px; margin:0 0 10px 0; color:#3f2a30;"></p>
 
               <label class="field-label" for="cobro-tipo">¿Cómo desea pagar el cliente?</label>
               <select id="cobro-tipo" onchange="actualizarVistaTipoCobro()">
@@ -287,18 +338,18 @@
               <div class="recibo-header">
                 <div>
                   <span class="recibo-badge">RECIBO DE VENTA</span>
-                  <h3 style="margin:4px 0 2px 0; font-size:18px;">Taller de Guadañas</h3>
+                  <h3 style="margin:6px 0 2px 0; font-size:18px;">Taller de Guadañas</h3>
                   <small id="recibo-fecha-actual" style="color:var(--muted);">Detalle de cobro al cliente</small>
                 </div>
                 <div style="text-align:right;">
                   <small style="color:var(--muted); display:block;">Ítems</small>
-                  <strong id="recibo-cantidad-items" style="font-size:16px; color:#0f172a;">0</strong>
+                  <strong id="recibo-cantidad-items" style="font-size:18px; color:#be123c;">0</strong>
                 </div>
               </div>
 
               <!-- BLOQUE PARA AGREGAR MANO DE OBRA -->
               <div class="recibo-mo-box">
-                <strong style="display:block; font-size:13px; color:#0f172a; margin-bottom:8px;">+ Agregar Servicio o Mano de Obra del Mecánico</strong>
+                <strong style="display:block; font-size:13px; color:#881337; margin-bottom:8px;">+ Agregar Servicio o Mano de Obra del Mecánico</strong>
                 <label class="field-label" for="mo-descripcion">¿Qué trabajo o arreglo se realizó?</label>
                 <input type="text" id="mo-descripcion" placeholder="Ej. Mantenimiento general y carburación" style="margin-bottom:8px;">
 
@@ -352,7 +403,7 @@
               <!-- PAGINACIÓN UBICADA ANTES DE LOS PRODUCTOS PARA EVITAR SCROLL -->
               <div id="pos-paginacion" class="paginacion-bar hidden">
                 <button type="button" id="btn-pos-anterior" class="small secondary" onclick="cambiarPaginaPOS(paginaPOSActual - 1)">◀ Anterior</button>
-                <span id="pos-pagina-info" style="font-size:13px; font-weight:700; color:#334155;">Página 1 de 1</span>
+                <span id="pos-pagina-info" style="font-size:13px; font-weight:700; color:#4c1d29;">Página 1 de 1</span>
                 <button type="button" id="btn-pos-siguiente" class="small" onclick="cambiarPaginaPOS(paginaPOSActual + 1)">Siguiente ▶</button>
               </div>
 
@@ -498,7 +549,7 @@
             <div class="btn-group-inline">
               <button style="margin-bottom:0;" onclick="exportarExcelCompleto()">Descargar Excel (.xlsx)</button>
               <input type="file" id="input-importar-excel" accept=".xlsx,.xls,.csv" class="hidden" onchange="importarExcelCompleto(event)">
-              <button type="button" style="margin-bottom:0; background:#0284c7;" onclick="document.getElementById('input-importar-excel').click()">
+              <button type="button" class="secondary" style="margin-bottom:0;" onclick="document.getElementById('input-importar-excel').click()">
                 Subir Excel (.xlsx)
               </button>
             </div>
